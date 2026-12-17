@@ -165,7 +165,7 @@ core::Result<ControlWords, VoteFailure> ControlState::read() {
   std::optional<ControlWords> decided;
   for (const std::size_t candidate : std::views::iota(std::size_t{0}, std::size_t{2})) {
     if (decided.has_value()) {
-      break;
+      continue;
     }
     if (!decoded.at(candidate).verified) {
       continue;

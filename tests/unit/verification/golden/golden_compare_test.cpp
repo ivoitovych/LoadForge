@@ -82,7 +82,7 @@ TEST(GoldenRecord, TheScratchIsThePlansBytesForEveryThreadOfTheExecutor) {
   const std::unique_ptr<workloads::Workload> workload = std::move(created).value();
   golden_test::ThreadedExecutor executor(kThreads);
   ASSERT_TRUE(record_golden(*workload, config, 2, executor).has_value());
-  EXPECT_EQ(static_cast<const MockWorkload&>(*workload).scratch_given(), kPerThread * kThreads);
+  EXPECT_EQ(dynamic_cast<const MockWorkload&>(*workload).scratch_given(), kPerThread * kThreads);
 }
 
 TEST(GoldenRecord, NoUnitIsRefused) {

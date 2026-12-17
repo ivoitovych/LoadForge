@@ -215,6 +215,8 @@ class BytesBeforeAnUnreadablePage {
   }
   BytesBeforeAnUnreadablePage(const BytesBeforeAnUnreadablePage&) = delete;
   BytesBeforeAnUnreadablePage& operator=(const BytesBeforeAnUnreadablePage&) = delete;
+  BytesBeforeAnUnreadablePage(BytesBeforeAnUnreadablePage&&) = delete;
+  BytesBeforeAnUnreadablePage& operator=(BytesBeforeAnUnreadablePage&&) = delete;
   ~BytesBeforeAnUnreadablePage() { munmap(base_, size_); }
   [[nodiscard]] std::span<const std::byte> bytes() const { return {first_, count_}; }
 
