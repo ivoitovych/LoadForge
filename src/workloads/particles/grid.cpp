@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "workloads/particles/grid.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 #include "workloads/particles/spec.hpp"
 
@@ -18,22 +20,18 @@ Grid make_grid(std::uint32_t cells_per_cutoff) noexcept {
 }
 
 std::uint32_t cell_coordinate(double value, const Grid& grid) noexcept {
-  if (!(value >= 0.0)) {
-    return 0;
-  }
-  if (!(value < kBoxEdge)) {
+  // Below zero and not a number are the first cell: max(0, v) is 0 for both.
+  const double clamped = std::max(0.0, value);
+  if (!(clamped < kBoxEdge)) {
     return grid.edge - 1;
   }
-  return static_cast<std::uint32_t>(value * grid.scale);
+  return static_cast<std::uint32_t>(clamped * grid.scale);
 }
 
 namespace {
 
 // The gap between two cells that are `offset` apart along one axis, in cells.
-std::int32_t gap(std::int32_t offset) noexcept {
-  const std::int32_t distance = offset < 0 ? -offset : offset;
-  return distance > 1 ? distance - 1 : 0;
-}
+std::int32_t gap(std::int32_t offset) noexcept { return std::max(std::abs(offset) - 1, 0); }
 
 }  // namespace
 
