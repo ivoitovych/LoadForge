@@ -3,7 +3,7 @@
 7:blkio:/
 6:freezer:/
 5:devices:/
-4:memory:/process_api/01a15955-4d19-71df-841f-5b4e2244464e/claude-code-bash
+4:memory:/workload/01a15955-4d19-71df-841f-5b4e2244464e/shell
 3:cpuset:/
 2:cpuacct:/
 1:cpu:/

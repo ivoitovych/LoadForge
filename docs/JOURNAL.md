@@ -1215,6 +1215,98 @@ and a noisy one costs what it adds. The reference's degrees are `max(1, (reading
 (fragment r3, which derives them). The test simulates coverage. It does not compare against a
 hand-picked t.
 
+
+### 1.62 A fake sensor for the real binary, and the file that is never read half-written
+
+*34a, 2026-10-22 23:05 UTC (fragment 34a).* This container has no sensor, so the temperature
+ceiling was shown on the shipped binary in a private mount namespace: `unshare -m`, then a tmpfs
+over `/sys/class`, and a script builds `hwmon/hwmon0/{name,temp1_label,temp1_input}` under it. The
+thermal source reads `/sys/class/hwmon` through `platform::FileSystem`, so the binary sees the chip
+and nothing else changes (topology reads `/sys/devices`); a background `echo 93000 >
+temp1_input` moves the reading mid-run. It needs root and a kernel that lets the namespace mount a
+tmpfs, so the tests do not use it. They use `cli::roots_under(dir)`, which gives every source
+`<dir>/sys/...`, and change the reading from a thread or a helper process. The new reading is
+written to `temp1_input.next` and renamed, so a reader sees the old number or the new one. A first
+design wrote the file in place: a read between the truncate and the write is a malformed reading and
+a note about a sensor "that can no longer be read", which is a different test from the one meant.
+
+### 1.63 `poll` is not restarted by `SA_RESTART`, a handler that does not mask every signal can be overtaken, and workers do not see the terminal's Ctrl-C
+
+*34b, 2026-10-23 09:06 UTC (fragment 34b).* Three facts about catching `SIGINT` and `SIGTERM`.
+
+- `SA_RESTART` restarts an interrupted `read` or `write`; `poll` is never restarted, whatever the
+  flag. Without a change the first Ctrl-C would have come back from the tick's wait as `poll:
+  Interrupted system call` and ended the run with no report. `RealSyscalls::poll_readable` now
+  answers an interrupted wait as a wait that ended with nothing ready, and the next look finds the
+  byte. Tested against the kernel with an `alarm` and a handler without `SA_RESTART`.
+- A handler installed with an empty mask is interrupted by the second signal. The first version of the
+  two-signal test sent `SIGINT` then `SIGTERM` and the run said `stopped by SIGTERM`: `SIGTERM` was
+  delivered inside the `SIGINT` handler and wrote its byte first. The handler is installed with every
+  signal masked (`sigfillset`), so two signals are written in the kernel's delivery order and one
+  never runs inside the other. A test reads the mask back.
+- A worker calls `setsid` and leads a session of its own, so the terminal's foreground group, which a
+  Ctrl-C signals, holds the controller and nothing else. A test starts the binary in a group of its
+  own and signals the whole group, as a terminal does: `2 of 2 worker(s) completed`. In the window
+  between `fork` and `setsid` a worker holds the inherited handler and the pipe, and a Ctrl-C there
+  would count as a second signal and kill the others; so the handler writes only in the process that
+  installed it (`getpid()` against the installer's).
+
+### 1.64 What a run did when it was stopped from outside, before 34b; and other measurements from the release work
+
+*Stream 34 and 34b, 2026-10-22 to 2026-10-23.* Measured on a 60 s `stress --test sort` with four
+workers, before the signals were caught: `SIGINT` after 3 s ended the controller with 130, `SIGTERM`
+with 143, `SIGKILL` with 137; in every case no worker was left a second later (the parent-death
+signal) and no report or result file was written; a journal read `ended abnormally between records`
+and the next start kept it. The unit a verifying worker may take is ten seconds, not one or two:
+`src/main/cli.cpp` gives any run with a verifying worker a 10 s staleness allowance and stop grace
+(`kVerifyingStaleAfterNs`, `kVerifyingStopGraceNs`), so a run can end about 11 s after its duration.
+A result directory that is not there is a refusal (exit 1, before any worker), not a write failure
+(exit 4): `FileResultSink::prepare` creates and removes `.loadforge-write-test` first. `sort` refuses
+a footprint under one unit (2.6 MB). The dynamic build asks for little: `dpkg-shlibdeps` gives
+`libc6 (>= 2.34)`, `libstdc++6 (>= 13.1)`, and `objdump -T` shows symbol versions up to `GLIBC_2.34`
+and `GLIBCXX_3.4.32` (confirmed on 2026-12-17 on `a327d76`); the first thing to fail on Ubuntu 22.04
+or Debian 12 is `GLIBCXX_3.4.31`. And bash's `command -v` answers from its command hash after the
+first lookup, so a check that something is gone after `dpkg --purge` needs `hash -r` first.
+
+### 1.65 The selftest's measurements: the floor for a unit, and what each check costs
+
+*34e, 2026-10-23 12:50 UTC (fragment 34e).* A workload that refuses a footprint says `footprint too
+small for one unit`. Measured on a debug build: at 1 MiB six checks fail to set up, at 2 MiB `sort`
+does, at 3 MiB none; so `selftest` floors `--footprint` at 3 MiB. Three units per check, per-check
+times in a debug build at 3 MiB: `adaptive_mesh` 0.24 s, `compression` 0.07, `dense_linear` 0.7 (AVX2)
+and 1.4 (scalar), `fft` 0.09, `graph` 2.7 and 2.3, `monte_carlo` 0.6, `particles` 0.08, `raytrace`
+0.06, `sort` 1.8, `sparse` 1.4, `stencil` 0.4 and 0.6; 19 checks in about ten seconds. On 2026-12-17 a
+release build did all 19 on this machine's AVX-512-reporting x86-64 and printed `selftest passed: 19 of
+19 checks`.
+
+### 1.66 Review fixes: facts the controller fixes rested on
+
+*R2 and R3, 2026-10-23 (fragments r2, r3).*
+
+- An inherited ignored `SIGCHLD` makes the kernel reap children itself, so the controller's `waitpid`
+  fails with `ECHILD` and the run exits 1 with no report. Reproduced with the real binary under such a
+  launcher; the fix puts `SIGCHLD` back to its default before the first fork.
+- A result file renamed without an fsync can be empty after a power cut, and a close error that nobody
+  reads is a lost write (seen with `strace` and a full-disk test). Result files are now written to a
+  `.partial`, fsynced, closed with the close read, renamed, and the directory fsynced.
+- A journal fsync inside the beat loop starves the beat: `--rotation 1ms --journal` made workers report
+  the controller lost (exit 3). One forced journal write per tick bounds it.
+- The memory budget was checked against the start footprints; later `Switch`es exceeded it (seeds 1, 5,
+  6: 384, 288 and 384 MiB checked against 480, 448 and 416 MiB held). The budget now holds for the
+  largest total any step of a schedule leaves.
+- The effective degrees of freedom of a drift reference of 3, 4, 5, 6 and 8 readings are 1.0, 1.4, 1.9,
+  2.3 and 3.4, not `n - 2`: interior residuals correlate -2/3 with a neighbour and 1/6 two places away;
+  the formula `m^2 / (m + 8(m - 1)/9 + (m - 2)/18)` for `m = n - 2` is in `drift.cpp`, and the code takes
+  `max(1, (n - 2) / 2)`, below the measured value for every n.
+- The winner's interval computed on the samples that chose it had a bias of +0.61 sd and 87.3%
+  coverage over 40000 seeded searches (eight identical candidates); fresh replicates after the choice
+  give a bias near 0 and 95% coverage.
+- A counter's `delta` lost the start of its window, always by one sample interval: with
+  `frequency.busy_ticks`, `--duration 3s --sample-interval 1s`, delta read 801.9 and 788.3 against a rate
+  of about 400 a second (two of three seconds); with the last reading before the window as the baseline
+  it reads 921 and 926 against a rate of about 298 a second (delta over three seconds is 3% above the
+  rate: it covers the load window and up to one sample interval before it).
+
 ---
 
 ## 2. Decisions, and the alternatives that were rejected
@@ -3014,6 +3106,109 @@ report lists the worst case with its replicate count, standard deviation and 95%
 against the best rival, every candidate's replicates in order (raw and drift-corrected) and every
 reference reading with its time; a bare number is not printable.
 
+
+### 2.58 The temperature ceiling: where it reads, what counts, what it does when it cannot read (34a)
+
+*34a, 2026-10-22 23:05 UTC (fragment 34a, D1 to D12).* Chosen, with the options not taken in the fragment.
+**Where it reads (D1):** the timeline, through `TimelineView`, which the sampler contract names the
+controller as a reader of; not a changed sampler (frozen contract) and not the sensors (a second
+reader, and the reading that stopped the run would differ from the reading in the report).
+**Which readings (D2):** every series that is a gauge in degrees Celsius, any one of them, so that the
+ceiling works on ARM64 boards and laptops with no `thermal.package`. The price is stated in
+`docs/safety.md`: a chipset or VRM sensor, or one with a bogus fixed value, counts as the die; a per-sensor
+exclusion would be a schema change and is not made (open question 5, §6). **A ceiling that cannot be
+read (D3):** the run is refused, exit 1, with the source's reason; the memory limit's precedent (run and
+say NOT ENFORCED) was rejected because an unread temperature leaves the whole machine at full load with
+nothing to stop it, and an `--allow-unenforced-ceiling` flag is the unsafe act under a name (the way to
+run without a ceiling is to remove it). **A machine already at its ceiling (D4)** is refused too, exit 1.
+**A sensor that goes (D5):** the first loss is told once, the others are watched, and the run is
+stopped only when no sensor has answered for 10 s (strict `>`), or when sampling itself has ended.
+**The stop (D6)** is the deadline's: `request_stop`, the grace, `SIGTERM`, `SIGKILL`; the first grace
+is not shortened (open question 1). **Exit code 7 (D7)**, ranked 5 > 7 > 4 > 3 > 6 > 0: below a fault
+(the finding), above a failed write (the user acts on the stop) and above 3 and 6 (the stop explains
+them); `explore` keeps its own table, where a trial the ceiling ends is 3. **Where a stopped run says
+so (D8):** in each worker's `termination`, which every writer prints, because the result schema has
+no run-level field and the verdict is the checks' alone (open questions 2 and 3). **The journal
+(D9):** an entry at the stop whose phase names the sensor and the ceiling, `temperature_c` set to the
+reading that crossed. **`explore` (D10):** `--max-temperature C` is honoured; a trial the ceiling ends
+fails the search (exit 3), because a cut-short load is not the load the candidate was asked to carry.
+**Options (D11):** `--max-temperature` is on `stress --test` and `explore`; `stress --config` has the
+file's key only. **The banner (D12)** groups sensors: `thermal.core x8`.
+
+### 2.59 A signal stops the run as the deadline does (34b)
+
+*34b, 2026-10-23 09:06 UTC (fragment 34b, D1 to D6).* **A pipe the handler writes to (D1)**, not a
+`signalfd` (it would block the signals in the controller, a mask every worker inherits across `exec`)
+and not a flag (the tick's wait would end by its timeout, up to 100 ms later). The handler uses
+`sigaction`, so a worker's `exec` restores the default. **Caught from just before the run to just
+after it (D2):** a Ctrl-C during setup, the isolation re-runs or the writing of the result files has
+the default action, as it had; `explore` keeps the pipe for the whole search. **The first signal gets the
+deadline's grace, the second is the way out (D3):** the grace exists because a worker killed mid-unit
+loses its unit; a second signal sends `SIGKILL` to every worker not reaped, and `stop_forced` and the
+console line say so. **The exit code (D4):** 128 plus the signal (130, 143), the shell's own, ranked
+5 > 7 > 4 > 130/143 > 3 > 6 > 0. **`explore` (D5):** the trial stops, the search reports what it has, no
+candidate is ranked, the exit code is 130 or 143 (above 6, below 5), the settle wait polls the pipe.
+**Where a stopped run says so (D6):** the console, the journal (an entry `stopped by SIGINT` and then
+`done`; the replay says `ended cleanly`), and every worker's `termination`.
+
+### 2.60 `loadforge selftest`: the expected digest is committed, and the exit code is 8 (34e)
+
+*34e, 2026-10-23 12:50 UTC (fragment 34e).* **The expected digest** is a committed constant in two halves
+(`kExpectedCorpusDigest`, `kExpectedDigest` in `src/main/selftest.hpp`), not computed at build time: a
+value computed by the build under test agrees with a broken build by construction. A test recomputes
+both and fails with the new values when the corpus or a scalar kernel changes on purpose; the check of
+the two halves is independent, so a corpus mismatch is not also reported as a kernel mismatch.
+`tests/fixtures/golden` is not what it compares with (the fixtures are not shipped). **The exit code is
+8**, returned by no other command: 5 is a finding about the hardware, which selftest must not claim,
+6 is a run that checked nothing, 3, 4 and 7 are a run's workers, its result file and its heat. **Which
+units:** the code path of a stress worker and of `--rerun` (`worker::prepare`, the input-integrity runner,
+`worker::Services`), one thread, lock policy `none`, oracle and bracket on every unit, 3 MiB, three units;
+a record of any kind, `VerificationNotPerformed` included, fails the check. **A path a workload has no
+kernel for** is checked on scalar alone and the line says so; a path the CPU or build cannot run is a
+refusal (1) before any check. **The cache-line size is assumed 64**, not read from the topology, so the
+command does not fail on a container where stress itself would refuse (open question 4).
+
+### 2.61 Review fixes in the controller and the command line (R2)
+
+*R2, 2026-10-23 03:10 UTC (fragment r2).* **A4:** only the label "not sent" over-promised; it is now accurate.
+**A5:** a worker told to `Switch` or `Rebind` is given 60 s more, from the write until it answers
+(`RunOptions::replacement_allowance_ns`), because a beat during the replacement cannot be added (the
+replacement is one call, `release()` then `prepare()`) and a beat does not satisfy the second judgement,
+no progress; past the window the usual allowance judges again. **C1:** `run.duration` is bounded in the
+parse at a quarter of an int64 of nanoseconds, about 73 years. **C2:** a new seam method
+`Syscalls::default_signal`, called for `SIGCHLD` right after `SIGPIPE` is ignored; a refusal is stage
+`signals`. **C3:** result files go through the journal's file operations (`journal::FileOps`), not a
+second set of file calls in `Syscalls`, whose interface keeps ordinary file I/O out on purpose; a
+failure of the final directory sync says `cannot make <path> durable`. **C4:** the terminator is written
+only for a run that returned a report, so a controller error leaves a journal that replays as ended
+abnormally (a new `Ending` would be a contract change); the ENOSPC sub-claim was rejected, the terminator
+write fails too. **C5:** at most one forced journal write per tick, after the due steps (the header's "at
+every phase" now reads "at the last of them" for steps run through in one tick). **C6:** `--journal PATH`
+takes an exclusive non-blocking `flock` on the journal file before reading it; a non-empty file whose
+replay is corrupt with no entry is refused and left where it is (the format has no magic, and adding
+one is a format change); a filesystem that cannot lock (`ENOLCK`, `EINVAL`) refuses the run, because a
+run that cannot be sure it is the only writer is refused as one that cannot write is; `loadforge journal`
+reads and does not lock. **C7c:** labels printed by `loadforge journal` are escaped.
+
+### 2.62 Review fixes in `explore` (R3)
+
+*R3, 2026-10-23 (fragment r3).* **1:** corrected hardware errors are scored, flagged per trial and exit 5;
+dropping the trial would remove the candidate that stresses the hardware most. **2:** a trial that did not
+settle is marked and counted in the report, the exit code unchanged (§2.54: a settle timeout is not an
+error). **3:** a settle window longer than the settle maximum is refused, exit 2, in the command line, the
+search and the runner; clamping would change what the user asked for without saying so. **5:** `delta`
+takes the last reading before the window as its baseline, not a rate scaled to the window (an error
+counter is not constant-rate). **6:** the "separated" ranking logic is kept and its words made exact (the
+rival is named, eliminated candidates with fewer than two replicates are listed as not compared). **7:** the
+winner's claim comes from `--final-replicates` fresh trials run after it was chosen; a search always runs
+those extra trials. **8:** the reference's degrees of freedom are `max(1, (n - 2) / 2)` (§1.66, and §1.61
+for combining them). **10:** a reference trial that finds something ends the search with a report of
+what was measured, exit 5 or 6, the candidates "stopped with the search". **11:** for `rate`, `delta`,
+`stddev` and `slope` a duration under twice `--sample-interval` is refused at parse, exit 2. **12:**
+`--elimination` is 1 to 1024; the runner and the search settle on the first series of the settle metric's
+name and the runner refuses it with the source's reason if it cannot be read (settling on the first
+readable scope would use package 1 for an objective of package 0).
+
 ---
 
 ## 3. The verification doctrine, and how it was learned
@@ -3557,6 +3752,23 @@ works under both compilers is a named result marked unused:
 that sees fortified declarations, so a change that touches a raw syscall result is not done until
 that job is green.
 
+
+### 4.28 An event told before the thing it names
+
+*34a, 2026-10-22 (fragment 34a).* The first version of the ceiling reported "temperature ceiling: ...
+stop requested" and then wrote the Stop. The unit tests play the workers from inside the reporter's
+callbacks, the only place a test can act while the loop owns the thread; a worker that left at the
+event closed its control pipe, and the Stop write that followed got `EPIPE`, so `commands.sent` was
+0. The deadline's path tells its event after `request_stop`; the ceiling now does the same, which is
+also the honest order: "stop requested" is said after it was.
+
+### 4.29 A fix that took the smaller of two numbers, and a fix that used the wrong baseline
+
+*R3, 2026-10-23.* The first fix to the explore interval took the t at the smaller of two degrees of
+freedom and covered 99.8% where 95% was asked (§1.61). The finding it answered, `n - 2` degrees of
+freedom, was itself too high from four readings on (§1.66). A review's proposed number is a claim
+(§4.13): both were found by measuring, with a seeded simulation, before the code was kept.
+
 ---
 
 ## 5. Process knowledge
@@ -3732,21 +3944,29 @@ sensor) and gives the protocol, so the criterion is marked met by a person with 
 the next reader's optimism. The report names the machine, so a VM cannot be mistaken for the hardware
 (§1.42). The same shape applies to stream 34's validation.
 
-### 5.15 What the work costs, and the owner's limit on it
+### 5.15 What the work costs, and how it is delegated
 
-*Owner, 2026-10-23.* The project runs on a fixed monthly plan, and the owner asked for less spend.
-From what this work has measured:
+*2026-10-23.* The project runs on a fixed monthly plan, and the owner raised a concern about cost and
+asked whether delegating well-scoped tasks to cheaper helpers made sense. The practices below were
+proposed in reply; they were not set by the owner that day. From what this work has measured:
 
-- Each delegated agent cost between 60 thousand and 455 thousand tokens. Starting one costs tens of
+- Each delegated helper cost between 60 thousand and 455 thousand tokens. Starting one costs tens of
   thousands before any work is done.
 - The managing session's turns are a large share of the total, and every CI wake-up is a turn.
 
-The rules since then:
+The practices proposed:
 
-- delegate only long, well-scoped tasks, to one agent at a time;
+- delegate only long, well-scoped tasks, to one helper at a time;
 - make small fixes inline;
 - wait on CI with one poll of the last running job, not job by job;
 - take a slower pace when the plan is short.
+
+*2026-12-17.* The owner confirmed these and added two:
+
+- a helper that already knows an area is kept and given its next task instead of being replaced:
+  building its understanding of the project is the expensive part, and replacing it throws that away;
+- at a decision point the choice is researched until the evidence settles it, and is not put to the
+  owner; a decision cuts off options and work already done, and research does not.
 
 ### 5.16 A body line shaped like a trailer is a trailer
 
@@ -3756,6 +3976,15 @@ identity check admits only Signed-off-by, so the pull request was refused. That 
 work's own, so it was reworded and force-pushed with lease. The local `commit-msg` hook now parses
 trailers with `git interpret-trailers --parse` and refuses any that is not Signed-off-by, so the
 commit is refused when it is made, not after a push.
+
+
+### 5.17 A pull request gets a footer in its description unless the description is empty
+
+*2026-12-17.* A pull request opened from this working setup has a generated footer added to its
+description unless the description is empty, and editing the description afterwards leaves the earlier
+text in the page's edit history, where it can be read. So pull requests are opened with no description,
+and the commit messages carry the what and why. This is a privacy rule as much as a tidiness one: what that the commit hooks refuse in a message (§5.16) must not reach the public page by another
+door. Check a new pull request's page before leaving it, and never rely on editing it later.
 
 ---
 
@@ -3960,6 +4189,46 @@ Kept short and current; move an item to the relevant document once it is settled
   overlapping intervals. It is a `tests/hardware` occurrence, one file per occurrence
   (`tests/hardware/m2b-thermal-2026-10-20-2212-UTC.md` is the existing one). The VM half is §1.60.
 
+- **Open threads from the internal review of 2026-10-22, to be folded here (the reaction plan
+  promised it; folded 2026-12-17).** Each needs a design decision or a measurement, not a patch.
+  - *A6:* `notes` and `told` (the controller's records of what it asked a worker) grow without bound.
+    Partly: they are bounded in practice by the acknowledgements and the 64-message cap.
+  - *A7:* a `Switch` can revive a runner that halted itself. Partly: the not-performed record is
+    still sent.
+  - *B4:* the explore load window includes worker start-up. Partly: a late deadline tick shifts the
+    window the other way, and the size is unmeasured. Recording a start instant in the controller is
+    ROADMAP item 40; it was not done in R3 because R2 was editing the controller (R3 finding 4).
+  - *B6:* successive halving at `--replicates 1` names the wrong winner 38% of the time (4 in 20000
+    searches reach a false "separated" by the mechanism the review named). The wording was fixed in R3; the
+    behaviour is a limit of one replicate.
+  - *B9:* tied samples give a zero-width interval (a limit of plug-in variance on quantised sensors).
+    R3 left it (finding 9).
+- **Facts found by the completion audit of 2026-12-17** (`reviews/completion-audit-2026-12-17-0354-UTC.md`)
+  that are written nowhere else.
+  - A run a signal or the temperature ceiling stopped prints `verdict: clean` and, under it, its exit
+    code (130, 143 or 7): observed on 2026-12-17 with `kill -INT` after the run began (`verdict:
+    clean`, `the run was stopped by SIGINT: its exit code is 130`). It is the owner's open question on
+    whether a stopped run's verdict should be `incomplete` (ROADMAP "Standing items", item 47).
+  - M5 exit criterion 1, "a five-hour schedule completes with continuous verification", has only the
+    two-hour nightly soak behind it (`soak.yml`, green every night to 2026-12-16). The test named
+    `AFiveHourScheduleIsMadeWholeAndKeepsEveryCountInRange` checks the schedule's counts, not a run
+    (ROADMAP item 46).
+  - `tools/capture-sysfs.sh` was planned to land with M3 so that users could contribute fixtures. It
+    never did and has no queue item until ROADMAP item 42. Until it exists a contributor attaches the
+    output of `find /sys ...` by hand.
+  - The weekly mutation sweep failed on every scheduled run from 2026-10-26 to 2026-12-14 (eight). The
+    report of 2026-10-23 that every software item was done was wrong in this respect: item 11b's last
+    condition had never been met and its State cell was empty (ROADMAP item 35).
+- **The five questions left for the owner on 2026-10-23**, with where each is argued: a shorter first
+  grace for a stop by the ceiling or a signal (§2.58 D6, §2.59 D3); a run-level `ended_by` in the
+  result schema (§2.58 D8, schema version 4); whether a stopped run's verdict should be `incomplete`
+  (§2.58, §2.59); whether `selftest` should read the cache-line size (§2.60); whether a real machine
+  needs a per-sensor exclusion for the ceiling (§2.58 D2). ROADMAP item 43 prepares the evidence.
+- **Signals during the setup, the isolation re-runs and the writing of the result files** have the
+  default action; a signal in the few milliseconds between the last reap and the release is dropped;
+  one pending at the very start stops the run at its first tick, after the workers exist (§2.59 D2;
+  ROADMAP item 38).
+
 ---
 
 ## 7. Stream journals
@@ -3989,3 +4258,11 @@ numbering continues from §1.60, §2.57, §4.25 and §5.14.
 `loadforge explore`): §1.57 to §1.60, §2.54 to §2.57, §4.24, §4.25 and §5.14; their contract
 questions and the thermal half of T11 are in §6. Today's CI failures are §4.23 and §5.13 and are not
 repeated here.
+
+**Folded 2026-12-17 UTC.** The fragments of the temperature ceiling (34a), the graceful stop (34b), the
+selftest (34e) and the two sets of review fixes (r2, r3) were folded: facts in §1.62 to §1.66,
+decisions in §2.58 to §2.62, mistakes in §4.28 and §4.29, process in §5.17 (and a correction to §5.15),
+open questions in §6. §1.61, §4.27 and §5.16 were written from the same work at the time. The
+fragments are kept unchanged. Fragment 34 (`docs/journal/34-release-1-0.md`, hardening and 1.0) is
+**not** folded yet; its facts are repeated where they matter in §1.64. The numbering continues from
+§1.66, §2.62, §4.29 and §5.17.

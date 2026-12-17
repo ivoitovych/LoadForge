@@ -14,7 +14,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,6 +80,22 @@ using SourceFactory = std::vector<std::unique_ptr<telemetry::Source>> (*)(platfo
                                                                           platform::FileSystem&,
                                                                           const MachineRoots&);
 
+/// What reading one source cost, round after round: how many reads, how long they
+/// took in all, and the longest one. Wall time: a read that waits on a device
+/// (an NVMe temperature the drive answers at most twice a second) is as long as
+/// the wait and uses none of the CPU. Kept apart from the round's total (the
+/// controller's `cost_ns`) so that the source that makes a round slow is named.
+struct SourceCost {
+  std::string source;
+  std::uint64_t reads = 0;
+  std::int64_t total_ns = 0;
+  std::int64_t max_ns = 0;
+};
+
+/// A monotonic clock in nanoseconds, or nothing when it cannot be read: a read
+/// whose start or end could not be timed is not counted.
+using NanosecondClock = std::function<std::optional<std::int64_t>()>;
+
 /// The sampler, its timeline, and what the probe found.
 class Rig {
  public:
@@ -85,8 +103,10 @@ class Rig {
 
   /// Makes the sampler over `sources` and probes it: the capability report is
   /// kept, and the series are on the timeline. The refusal is the timeline's.
+  /// With a `clock`, every source's sample() is timed (costs()); without one
+  /// nothing is timed and costs() is empty.
   [[nodiscard]] core::Result<core::Ok, telemetry::TimelineError> start(
-      std::vector<std::unique_ptr<telemetry::Source>> sources);
+      std::vector<std::unique_ptr<telemetry::Source>> sources, NanosecondClock clock = {});
 
   [[nodiscard]] telemetry::BoundedTimeline& timeline() noexcept { return timeline_; }
   [[nodiscard]] const telemetry::BoundedTimeline& timeline() const noexcept { return timeline_; }
@@ -95,11 +115,15 @@ class Rig {
   [[nodiscard]] const telemetry::CapabilityReport& capabilities() const noexcept {
     return capabilities_;
   }
+  /// One entry per source, in report order; empty when start() had no clock.
+  [[nodiscard]] const std::vector<SourceCost>& costs() const noexcept { return costs_; }
 
  private:
   telemetry::BoundedTimeline timeline_;
   std::unique_ptr<telemetry::Sampler> sampler_;
   telemetry::CapabilityReport capabilities_;
+  std::vector<SourceCost> costs_;
+  NanosecondClock clock_;  ///< The timed sources point at it.
 };
 
 /// Builds the sources over `roots`, the timeline for `capacity` points and the

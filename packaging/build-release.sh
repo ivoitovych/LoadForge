@@ -139,7 +139,9 @@ package_flavour() {
   mkdir -p "$stage"
   cp "$binary" "$stage/loadforge"
   strip --strip-unneeded "$stage/loadforge"
-  cp "$root/LICENSE" "$root/NOTICE" "$root/README.md" "$root/packaging/validate-machine.sh" "$stage/"
+  cp "$root/LICENSE" "$root/NOTICE" "$root/README.md" "$root/packaging/validate-machine.sh" \
+    "$root/packaging/validate-all.sh" "$root/tools/capture-sysfs.sh" "$root/tools/check-t11.sh" \
+    "$root/tools/summarize-validation.sh" "$stage/"
   mkdir -p "$stage/docs"
   cp "$root/docs/safety.md" "$root/docs/telemetry-sources.md" "$root/docs/architecture.md" \
     "$root/docs/hardware-validation.md" "$stage/docs/"

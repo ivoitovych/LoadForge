@@ -1,16 +1,74 @@
 # Hardware validation checklist (M7)
 
-**Written:** 2026-10-22 22:09 UTC
-**Milestone:** M7 (`docs/IMPLEMENTATION.md` §4). **Status of the work it asks for: not yet done.** This is
-the document the owner executes; the results go in `tests/hardware/` (section 7).
+**Written:** 2026-10-22 22:09 UTC. **Rewritten around one command:** 2026-12-17 04:44 UTC.
+**Milestone:** M7 (`docs/IMPLEMENTATION.md` §4), with the thermal half of M6 (T11) and M5 criterion 1.
+**Status of the work it asks for: not yet done.** This is the document the owner executes; the
+results go in `tests/hardware/` (section 7).
 
 M7's exit criterion is: *multi-machine validation complete on x86-64 and ARM64; no known
 correctness defect; both release artifacts validated on live media.* Nothing in the build
 can establish it, because it needs machines with real sensors, real boot media and real
 heat. The development machine of this project is a virtual machine with no sensors. What
-can be prepared has been: the artifacts are built by one script, one script runs the
-scripted half of this list on a machine and writes the results file, and this document is
-the rest. What the owner does is in sections 3 to 6; the pass criteria are in section 8.
+can be prepared has been: one command per machine runs the whole list, writes everything
+under one directory and packs it into one file. The pass criteria are in section 8.
+
+## The owner's part, per machine
+
+What to bring: a USB stick prepared with `packaging/stick.sh` (the artifacts of that machine's
+architecture, `SHA256SUMS`, the scripts), or the same files by any other way. The machine
+runs from mains power, on a hard surface, with nothing else heavy running. Nothing needs the network.
+
+1. Copy the stick's files to the machine (to `/tmp` on a live medium) and `cd` into them.
+2. `sha256sum -c *SHA256SUMS`: every line must say `OK`.
+3. Decide the ceiling: `--max-temperature C` (85 is a common choice for a laptop or desktop;
+   less for a small board in a case), or `--no-ceiling` if the machine has no temperature
+   sensor and you accept that. LoadForge has no default ceiling, so the command refuses without one.
+4. **First contact, a few minutes:**
+   `./validate-all.sh --artifact loadforge-*-static.tar.gz --label NAME --max-temperature 85 --quick`
+5. **The validation, hours** (the command prints its expected duration before it starts, and
+   `--dry-run` prints it without running anything). Stay with the machine for the first half
+   hour (section 4.5):
+   `./validate-all.sh --artifact loadforge-*-static.tar.gz --label NAME --max-temperature 85`
+   It runs the five-hour mixed run and soak and, on a machine with a readable temperature, the
+   T11 searches (section 6.1): plan an evening. `--soak-hours` and `--searches` change them.
+6. On the installed-package path, install the `.deb` and use `--binary /usr/bin/loadforge`
+   instead of `--artifact` (section 4.2). On a live medium older than Ubuntu 24.04 add
+   `--negative-control ./loadforge-*-dynamic/loadforge` (section 5).
+7. **Send back one file:** the `validation-NAME-<stamp>.tar.gz` the command prints at the end.
+   Fill the OWNER sections of the results file it contains (the medium, the cooling, what you
+   saw), or write them in a message next to it; nothing else is needed from the machine.
+
+The command never writes outside the directory you give it (`--out`, default
+`./validation-results`). It exits 0 when every scripted step passed, 1 when one did not (the
+results file says which), 2 when the machine lacks something (it says what). A step that needs a
+sensor the machine does not have says "not available on this machine" and the run goes on.
+
+What one run leaves in `validation-NAME-<stamp>/`: the results file `m7-NAME-FLAVOUR-<stamp>.md` and
+its logs; `stop-latency.csv`; `sensors/` (every sensor file with its value, a reading per second idle
+and under load, one line per sensor); `t11/`; `cache-line.log`; `fixture-NAME/` (this machine's
+`/proc` and `/sys` as a fixture, scrubbed: `tools/capture-sysfs.sh`); `m7-summary-<stamp>.md`
+(`tools/summarize-validation.sh`); `results.env`; `console.log`.
+
+## What the results decide
+
+| Measurement | Where it is in the results | The question it settles |
+|---|---|---|
+| Time from SIGINT to exit for each workload, slowest named | `stop-latency.csv` | The first grace for a stop by the ceiling or a signal (`docs/research/stop-grace-ceiling-and-signals-*`): at most 500 ms on every machine supports a 2 s emergency grace; above it, four times the slowest |
+| The earliest SIGINT delay that gets a report (`setup_window_ms`) | `results.env` | How long a signal in the setup is lost (`docs/research/signals-outside-the-run-*`) |
+| Every sensor's label, provider, limits, a reading per second idle and under load; readings outside -20 to 150 C | `sensors/` | Whether a per-sensor exclusion is needed, and the plausibility floor (`docs/research/per-sensor-exclusion-*`) |
+| `--max-temperature 150` runs, a ceiling one degree below idle is refused, ten above runs, `1` is refused | `ceiling-*.log` | That the ceiling is read and enforced on this sensor set (a machine with no sensor: "not available") |
+| Cache-line sizes published, and whether `stress` starts | `cache-line.log`, `results.env` | Whether `selftest` should read the topology (`docs/research/selftest-cache-line-size-*`) |
+| Five searches: same worst case, overlapping intervals | `t11/verdict.txt` (`tools/check-t11.sh`) | T11, the thermal half of M6's exit criterion |
+| Mixed run for five hours: memory, descriptors, threads, verdict | the soak section of the results file | M5 criterion 1 (the soak) |
+| The self-test and its digest | the results file's header | Whether the machine can give a hardware verdict, and x86-64 against ARM64 agreement |
+| The dynamic binary on an old live medium | `negative-control.log` | Why Ubuntu 24.04 is the dynamic artifact's minimum (Q11) |
+
+`tools/summarize-validation.sh DIR...` turns any number of these directories into
+`tests/hardware/m7-summary-<stamp>.md`, with for each machine the way its evidence points on each
+open question and the rule that gave it.
+
+The rest of this document is the detail behind the one command, for reading when a step fails
+or when a machine needs the steps by hand.
 
 ## 1. What is validated, and against what
 
@@ -72,9 +130,14 @@ cd /path/to/artifacts
 sha256sum -c loadforge-VERSION-linux-ARCH.SHA256SUMS
 ```
 
-Every line must say `OK`. Also copy `packaging/validate-machine.sh` and
-`packaging/test-deb.sh` from the repository next to the artifacts
-(`validate-machine.sh` is also inside both tarballs).
+Every line must say `OK`. Also copy the scripts next to the artifacts with
+`packaging/stick.sh --artifacts DIR --into /path/to/stick` (it adds `validate-all.sh`,
+`validate-machine.sh`, `test-deb.sh`, `capture-sysfs.sh`, `check-t11.sh` and
+`summarize-validation.sh`; they are also inside both tarballs, except `test-deb.sh`).
+To make a stick from nothing: `packaging/stick.sh --artifacts DIR --device /dev/sdX` prints the
+device, its size and model and the commands, and writes nothing; `--yes-write-to /dev/sdX`
+(the same device again, as root) makes a new filesystem on the whole device and copies. It refuses
+a partition, a device that is mounted or not removable (unless `--allow-fixed-disk`) or larger than 256 GiB.
 
 ## 4. On each machine, with each artifact
 
@@ -84,23 +147,35 @@ heavy should run; a laptop must be on mains power and on a hard surface.
 ### 4.1 The static artifact
 
 ```
-tar -xzf loadforge-VERSION-linux-ARCH-static.tar.gz
-./loadforge-VERSION-linux-ARCH-static/loadforge --version
-./validate-machine.sh --binary ./loadforge-VERSION-linux-ARCH-static/loadforge \
-    --label LABEL --flavour static --out ./results --workload-seconds 60
+./validate-all.sh --artifact loadforge-VERSION-linux-ARCH-static.tar.gz --label LABEL --max-temperature 85
 echo "exit $?"
 ```
 
+`validate-all.sh` unpacks the tarball, checks it against the `SHA256SUMS` beside it, runs
+`validate-machine.sh` on the binary, captures the machine's `/sys` and `/proc`, writes the summary
+and packs the directory. `validate-machine.sh` can be run alone for the scripted steps
+(`--binary PATH --label LABEL --flavour static --out ./results`, and one of `--max-temperature C`
+or `--no-ceiling`); `--workload-seconds N` (default 60 in full mode, 5 with `--quick`) is how long
+each of the eleven workloads runs.
+
 The script prints one `PASS` or `FAIL` line per step and ends with the path of the results
-file. It takes about 20 minutes at 60 s per workload. Its steps: the version, `--help`,
+file. Its steps: the version, `--help`,
 `loadforge selftest` (the first check of the machine: the golden digest and a few units of
 every workload against their oracles; if it fails, the environment cannot give a hardware
 verdict and the rest is not evidence about the hardware), the self-test digest, the two exit codes of a usage error, a configuration check and a
 configuration-driven run, the capability report, each of the eleven workloads for the
 given time, `mixed` and `cycling` for three times that, the crash journal, a result
 directory that is not there, a small `explore`, an `explore` refused for a metric nobody
-has, and a controller killed with `SIGKILL` (no worker may outlive it; the journal must
-say the run ended abnormally).
+has, a controller killed with `SIGKILL` (no worker may outlive it; the journal must
+say the run ended abnormally), and then the measurements of "What the results decide": the
+cache line, the sensors and the four ceiling checks, the stop latency of all thirteen runs
+(eleven workloads, `mixed`, `cycling`), the setup window, the T11 searches, and, with
+`--soak-hours`, the soak.
+
+The ceiling is a decision about the machine, not about the tool: it is passed to every load the
+script starts, and written in the results file. A machine with no temperature the tool can read
+cannot hold one: `--max-temperature` is then refused (exit 2) and `--no-ceiling` is the way to say
+you know. The ceiling checks use their own ceilings (150, one below idle, ten above idle, 1) and say so.
 
 `exit 0` means every scripted step gave the exit code and the verdict it should. It does
 **not** mean the machine is good; section 8 does.
@@ -120,8 +195,7 @@ for the full run:
 ```
 sudo apt install ./loadforge_VERSION_ARCH.deb     # or: sudo dpkg -i ...
 loadforge --version
-./validate-machine.sh --binary /usr/bin/loadforge --label LABEL --flavour deb \
-    --out ./results --workload-seconds 60
+./validate-all.sh --binary /usr/bin/loadforge --label LABEL --max-temperature 85
 sudo apt remove loadforge
 ```
 
@@ -169,8 +243,9 @@ The script cannot see these. Write what you see in the results file's OWNER sect
   and the report calls absent is a finding. A sensor the report calls present that has no
   physical meaning (a temperature that does not move under load) is a finding too.
 - The **temperatures and fan** with a tool of your own (`sensors` from lm-sensors, or the
-  firmware's display), because LoadForge 1.0 does not enforce a temperature limit
-  (`docs/safety.md` §1). Stop the run by hand if the machine is hotter than you accept.
+  firmware's display), because the ceiling is yours to set and a run without one is not
+  stopped for heat (`docs/safety.md` §1, §2; the ceiling is enforced since #107, so give
+  the runs `--max-temperature` too). Stop the run by hand if the machine is hotter than you accept.
 - Anything odd: a fan that changes pitch, a throttle noticed in the frequency, a message
   in `dmesg` (`sudo dmesg | tail -50` afterwards: machine-check, thermal throttling,
   EDAC, I/O errors).
@@ -190,10 +265,12 @@ image, a Debian 12 live image, SystemRescue):
 2. Open a terminal. Mount the stick that holds the artifacts and the scripts (usually
    `sudo mount /dev/sdXN /mnt`) and copy the static tarball and the scripts to a
    directory in RAM (`/tmp` on most live images). Verify the checksum there (section 3).
-3. Unpack and run section 4.1 with `--label LABEL-live --out /tmp/results`.
-4. Copy `/tmp/results` back to the stick before you shut down. A live image forgets
+3. Run section 4.1 with `--label LABEL-live --out /tmp/results`, adding
+   `--negative-control` with the dynamic binary (step 5 below does it for you).
+4. Copy the `validation-*.tar.gz` back to the stick before you shut down. A live image forgets
    everything on reboot.
-5. **Negative control.** On the same medium, run the *dynamic* binary:
+5. **Negative control.** `--negative-control` saves the dynamic binary's `--version` output, exit
+   code and the loader's version in `negative-control.log`. By hand, on the same medium, run the *dynamic* binary:
    `./loadforge-VERSION-linux-ARCH-dynamic/loadforge --version`. On a userspace older than
    Ubuntu 24.04 it is expected to be refused by the dynamic loader with a message naming a
    missing symbol version. The binary uses symbols up to `GLIBC_2.34` and
@@ -220,6 +297,13 @@ Do these on **at least one machine of each architecture**, and the thermal proce
 every machine that has a readable temperature.
 
 ### 6.1 T11: repeatable worst-case discovery on real hardware (the thermal procedure)
+
+`validate-all.sh` does this on a machine with a readable temperature (default five searches, `--searches
+N`; none with `--quick`): it finds the series (`thermal.package`, else the CPU's `thermal.zone@N`),
+runs the search below five times into `t11/search-1.txt` to `search-5.txt`, and
+`tools/check-t11.sh` checks the criterion mechanically: the same worst case in every report and
+every pair of intervals overlapping (exit 0 met, 1 not met, 2 a report it cannot read; written to
+`t11/verdict.txt`). By hand, the procedure is this.
 
 This is the half of M6's exit criterion that stream 33 could not meet on a virtual
 machine (`docs/journal/33-explore-integration.md`, "T11"). The criterion: *repeatable
@@ -299,6 +383,9 @@ remedy, exit code 1, and no worker started.
 
 ### 6.2 The soak (the nightly soak, on the artifacts)
 
+`validate-all.sh` runs this as the mixed run of M5 criterion 1: five hours by default in full
+mode (`--soak-hours H`), none with `--quick`.
+
 Continuous integration runs a soak every night: the mixed workload rotated for two hours
 on a worker, then the executor and the journal at full length (`.github/workflows/soak.yml`;
 tests named `MixedSoak.*` and `*Soak*`). That checks the code. This checks the artifact on
@@ -307,7 +394,7 @@ never runs backwards, no verification lost.**
 
 ```
 ./validate-machine.sh --binary ./loadforge-VERSION-linux-ARCH-static/loadforge \
-    --label LABEL --flavour static --out ./results --workload-seconds 5 --soak-hours 6
+    --label LABEL --flavour static --out ./results --workload-seconds 5 --soak-hours 6 --max-temperature 85
 ```
 
 (`--workload-seconds 5` keeps the quick steps quick; the soak is the six hours. Use
@@ -357,7 +444,7 @@ is a defect. Record what it printed.
 the time is when the run started, UTC, from `date -u`). That is the same convention as
 `tests/hardware/m2b-thermal-2026-10-20-2212-UTC.md`. A file is **never overwritten**; a
 second run adds a second file. `validate-machine.sh` writes exactly this file and a
-directory of the same name (without `.md`) holding every step's output. Copy both into
+directory of the same name (without `.md`; `validate-all.sh` puts them under `validation-LABEL-<stamp>/`) holding every step's output. Copy both into
 `tests/hardware/` and commit them; the directories can be large, so commit the `.md`
 files and, from the directories, `machine.log`, `artifact.log`, `capabilities.log` and
 the JSON results; keep the rest where you keep such things and name them in the file.

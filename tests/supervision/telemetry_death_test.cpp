@@ -7,6 +7,16 @@
 // sampler, the timeline, the statistics, the result, the JSON writer -- keeps
 // what was read before the death and goes on reading after it, with two real
 // workers, one of them killed from outside while the other completes.
+//
+// What is asserted is that property, and nothing about how fast this machine's
+// sensors answer. The sources are the memory source over /proc/meminfo: a real
+// source, read the way the command line reads it, from a file the kernel
+// answers at once on every host. The full set reads every hwmon file of the
+// host, and on an AWS runner one of them (an NVMe temperature) answers at most
+// twice a second, which stretched each round to half a second and left three
+// rounds before the kill (docs/journal/38-telemetry-round-cost.md). An earlier
+// version asserted ten rounds in 700 ms: a statement about the host's sensors,
+// not about the result.
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -34,6 +44,7 @@
 #include "platform/syscalls.hpp"
 #include "reporters/json/json_writer.hpp"
 #include "statistics/summarizer.hpp"
+#include "telemetry/sources/memory/memory.hpp"
 
 namespace loadforge::controller {
 namespace {
@@ -88,10 +99,19 @@ class KillingReporter final : public Reporter {
   std::thread killer_;
 };
 
+/// The memory source and no other: see the header.
+std::vector<std::unique_ptr<telemetry::Source>> memory_only(platform::Syscalls& /*syscalls*/,
+                                                            platform::FileSystem& files,
+                                                            const cli::MachineRoots& roots) {
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(std::make_unique<telemetry::MemorySource>(files, roots.prefix));
+  return sources;
+}
+
 TEST(TelemetrySupervisionTest, AWorkerKilledMidRunLeavesTheTelemetryBeforeItsDeathInTheResult) {
   platform::RealSyscalls syscalls;
   platform::FileSystem files(syscalls);
-  auto rig = cli::make_rig(syscalls, files, cli::MachineRoots{}, 100'000);
+  auto rig = cli::make_rig(syscalls, files, cli::MachineRoots{}, 100'000, memory_only);
   ASSERT_TRUE(rig.has_value()) << rig.error().detail;
 
   config::Config config;
@@ -126,23 +146,22 @@ TEST(TelemetrySupervisionTest, AWorkerKilledMidRunLeavesTheTelemetryBeforeItsDea
     }
   }
   ASSERT_NE(death, nullptr);
-  const std::int64_t before_death_ns = death->at_ns - sampling.first_round_ns;
-  EXPECT_GT(before_death_ns, 600 * kMs) << "the kill came 700 ms into the run";
+  EXPECT_GT(death->at_ns, sampling.first_round_ns) << "the death came after sampling began";
   EXPECT_LT(death->at_ns, sampling.last_round_ns) << "sampling went on after the death";
 
   // What the timeline held when the worker died.
   const telemetry::TimelineView& timeline = rig.value()->timeline();
   ASSERT_GT(timeline.series_count(), 0U);
-  std::size_t before = 0;
   std::size_t after = 0;
   for (std::size_t series = 0; series < timeline.series_count(); ++series) {
+    std::size_t series_before = 0;
     for (const telemetry::Point& point :
          timeline.points(static_cast<telemetry::SeriesId>(series))) {
-      (point.timestamp_ns <= death->at_ns ? before : after)++;
+      (point.timestamp_ns <= death->at_ns ? series_before : after)++;
     }
+    EXPECT_GE(series_before, 1U) << "every series holds what was read before the death";
   }
-  EXPECT_GE(before, timeline.series_count() * 10) << "at 20 Hz, 700 ms is at least ten rounds";
-  EXPECT_GT(after, 0U);
+  EXPECT_GT(after, 0U) << "and goes on after it";
 
   // The result carries all of it: the signature's window spans the death.
   const statistics::CompensatedSummarizer summarizer;
@@ -161,13 +180,21 @@ TEST(TelemetrySupervisionTest, AWorkerKilledMidRunLeavesTheTelemetryBeforeItsDea
   EXPECT_GT(result.value().signature.window.end_ns, death->at_ns);
   EXPECT_LE(result.value().signature.window.start_ns, sampling.first_round_ns);
   EXPECT_EQ(result.value().signature.metrics.size(), timeline.series_count());
-  std::uint64_t most_samples = 0;
-  for (const statistics::MetricSummary& summary : result.value().signature.metrics) {
-    if (const auto* gauge = std::get_if<statistics::GaugeSummary>(&summary.value)) {
-      most_samples = std::max(most_samples, gauge->samples);
+  // Everything on the timeline, what came before the death included, is in the
+  // result: each gauge's summary counts every point its series holds.
+  std::size_t gauges = 0;
+  for (std::size_t series = 0; series < timeline.series_count(); ++series) {
+    const auto id = static_cast<telemetry::SeriesId>(series);
+    for (const statistics::MetricSummary& summary : result.value().signature.metrics) {
+      const auto* gauge = std::get_if<statistics::GaugeSummary>(&summary.value);
+      if (gauge != nullptr && summary.metric == timeline.metric(id)) {
+        EXPECT_EQ(gauge->samples + summary.unavailable_samples, timeline.points(id).size())
+            << summary.metric.name;
+        ++gauges;
+      }
     }
   }
-  EXPECT_GE(most_samples, 10U) << "a gauge's summary holds the readings from before the death";
+  EXPECT_EQ(gauges, timeline.series_count());
   EXPECT_EQ(result.value().workers[1].fate, WorkerFate::kKilled);
   EXPECT_EQ(result.value().verdict, results::Verdict::kIncomplete)
       << "a killed worker and nothing verified: not a clean run";

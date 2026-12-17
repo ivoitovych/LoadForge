@@ -1226,6 +1226,9 @@ echo "check-dco.sh"
 # amount of reasoning about the YAML would have revealed.
 dco="$(mktemp -d)"
 git init -q "$dco"
+# A developer's own hooks (core.hooksPath in their global configuration) are not what
+# this test is about, and refuse its throwaway commits; CI has none.
+git -C "$dco" config core.hooksPath /dev/null
 git -C "$dco" config user.name "Test Contributor"
 git -C "$dco" config user.email "contributor@example.invalid"
 git -C "$dco" config commit.gpgsign false
@@ -1330,6 +1333,9 @@ echo "check-commit-identity.sh"
 # matter -- a GitHub-shaped merge, a signature -- are shapes of those objects.
 idr="$(mktemp -d)"; ids="$(mktemp)"
 git init -q "$idr"
+# A developer's own hooks (core.hooksPath in their global configuration) are not what
+# this test is about, and refuse its throwaway commits; CI has none.
+git -C "$idr" config core.hooksPath /dev/null
 git -C "$idr" config user.name "Identity Test"
 git -C "$idr" config commit.gpgsign false
 printf '# admitted\nowner@example.invalid\n\n' > "$ids"

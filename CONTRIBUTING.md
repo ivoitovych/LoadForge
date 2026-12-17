@@ -309,8 +309,17 @@ gates locally:
 | Scalar-only build | `cmake --preset simd-scalar`, build, `ctest --preset simd-scalar` |
 | Static build | `cmake --preset static && cmake --build --preset static` |
 | Tooling tests | `tests/tools/test_tooling.sh` |
-| Shell and Python | `shellcheck --severity=warning tools/*.sh tools/lib/*.sh tests/tools/*.sh packaging/*.sh`; `ruff check tools/` and `ruff format --diff tools/` (ruff 0.15.8, the version `ci.yml` pins) |
-| Format and tidy | `clang-format-18 --dry-run --Werror` over `src` and `tests`; `clang-tidy` over `src` |
+| Shell and Python | `shellcheck --severity=warning tools/*.sh tools/lib/*.sh tests/tools/*.sh packaging/*.sh`; `ruff check tools/` and `ruff format --diff tools/`; the versions CI is held to are in `tools/linter-versions.txt` (ShellCheck 0.9.0, clang-format-18 and clang-tidy-18 18.1.3, ruff 0.15.8) and `tools/check-linter-versions.sh TOOL...` tells you whether yours match |
+| Format and tidy | `clang-format-18 --dry-run --Werror` over `src` and `tests`; `clang-tidy-18` over `src` and `tests` (`ci.yml`, the clang-tidy job); the weekly mutation sweep (`mutation.yml`) and the packaging build (`release.yml`) run only in CI |
+
+**The linter versions are recorded, and a different one fails.** Diagnostics and formatting change
+between releases of ShellCheck, clang-format and clang-tidy, and apt does not keep old builds, so the
+workflows install the package and then run `tools/check-linter-versions.sh`: it prints each version and
+fails with a message when it is not the one in `tools/linter-versions.txt`. When the runner image moves
+one, run the checks with the new version, fix what it reports, and change that one line in a reviewed
+change (`docs/journal/39-linter-pins.md` has the options and why). A newer ShellCheck on your machine
+reports more than CI does (0.10 and later add SC2337); CI's version is the one that decides. `tools/`
+holds shell and Python only, so clang-tidy has no C++ there to check.
 
 Build trees are 1 to 2 GB each: delete the ones you are done with.
 

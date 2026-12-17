@@ -380,6 +380,44 @@ TEST(SummaryTextTest, ItStatesTheVerdictTheObserverAndWhatEachDeathLeftBehind) {
   EXPECT_EQ(text.find("fingerprint:"), std::string::npos);
 }
 
+TEST(SummaryTextTest, ASourceWhoseReadTookMoreThanHalfTheIntervalIsNamedAndOthersAreNot) {
+  constexpr std::int64_t kMs = 1'000'000;
+  const std::vector<SourceCost> costs = {{"thermal", 6, 2'000 * kMs, 500 * kMs},
+                                         {"memory", 6, 3 * kMs, kMs},
+                                         {"edac", 0, 0, 0},
+                                         {"fan", 4, 100 * kMs, 25 * kMs}};
+  EXPECT_EQ(slow_source_lines(costs, 50 * kMs),
+            "telemetry: reading thermal took 0.500 s at most and 0.333 s on average over 6 "
+            "read(s), against a sample interval of 0.050 s: the controller waited for it every "
+            "round, so its ticks were as long\n");
+  EXPECT_EQ(slow_source_lines(costs, 1000 * kMs), "")
+      << "half a second is half the interval, not more";
+  EXPECT_EQ(slow_source_lines(costs, 51 * kMs).find("fan"), std::string::npos);
+  EXPECT_NE(slow_source_lines(costs, 49 * kMs).find("fan"), std::string::npos)
+      << "25 ms is more than half of 49";
+  EXPECT_EQ(slow_source_lines({}, 50 * kMs), "");
+}
+
+TEST(SummaryTextTest, TheSlowSourcesAreToldRightBelowTheTelemetryLine) {
+  const Sampled run;
+  const config::Config config = two_workloads(true);
+  const controller::RunReport report = report_of_two_workers();
+  ResultInputs inputs;
+  inputs.config = &config;
+  inputs.report = &report;
+  inputs.timeline = &run.timeline;
+  inputs.summarizer = &run.summarizer;
+  const auto result = assemble_result(inputs);
+  ASSERT_TRUE(result.has_value());
+  const std::vector<SourceCost> costs = {{"thermal", 2, 3 * kSecond, 2 * kSecond}};
+  const std::string text =
+      summary_text(result.value(), report, run.timeline, run.summarizer, {}, costs);
+  const auto telemetry_line = text.find("telemetry: ");
+  const auto slow_line = text.find("telemetry: reading thermal took 2.000 s at most");
+  ASSERT_NE(telemetry_line, std::string::npos);
+  EXPECT_LT(telemetry_line, slow_line);
+}
+
 TEST(SummaryTextTest, ARunWithoutTelemetrySaysSoAndOneWithoutEdacSaysNothingOfIt) {
   const mocks::MockTimeline timeline;
   const mocks::MockSummarizer summarizer;

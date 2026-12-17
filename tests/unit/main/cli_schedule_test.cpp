@@ -255,7 +255,10 @@ TEST(RealProcessCliJournal, ARunWritesItAndTheNextOneSaysHowItEnded) {
   EXPECT_EQ(shown.code, 0) << shown.err;
   EXPECT_NE(shown.out.find("ended cleanly; "), std::string::npos) << shown.out;
   EXPECT_NE(shown.out.find("phase \"run\" workload compression"), std::string::npos) << shown.out;
-  EXPECT_NE(shown.out.find("phase \"stop\""), std::string::npos) << shown.out;
+  // No "stop" entry is asserted: the controller writes one when its own tick sees the deadline,
+  // and a worker that reaches the same deadline on its own clock (it started a few milliseconds
+  // before the controller's mark) can leave first, so that the run ends with "run" and "done"
+  // alone. Measured: 16 of 200 one-second runs (docs/journal/40-two-single-failures.md).
   EXPECT_NE(shown.out.find("phase \"done\""), std::string::npos) << shown.out;
 
   const Outcome second = run_test(link, {"compression", "--duration", "1s", "--workers", "1",
