@@ -554,7 +554,7 @@ TEST(EndedBy, TheVerdictAndTheExitCodeAreWhatTheyWereWhateverEndedTheRun) {
 }
 
 TEST(EndedBy, TheTimesOfTheDeadlineAndTheSignalAreWhatMakeTwoReportsDiffer) {
-  controller::RunReport first;
+  const controller::RunReport first;
   controller::RunReport second;
   EXPECT_EQ(first, second);
   second.stop_signal_at_ns = 1;
