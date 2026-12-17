@@ -249,6 +249,22 @@ expect "summarize: a directory with no results.env is refused" 2 $rc "no results
 out="$("$SUM" 2>&1)"; rc=$?
 expect "summarize: no arguments prints the usage" 2 $rc "summarize-validation.sh" "$out"
 
+echo "validate-machine.sh: how long each sensor file takes to read, back to back"
+lat="$WORK/latency.csv"
+VALIDATE_SYSFS="$fake/sys" "$VM" --sensor-latency "$lat" > /dev/null 2>&1; rc=$?
+expect "sensor latency: the report is written and the run succeeds" 0 $rc "" ""
+holds "sensor latency: the header names the columns" [ "$(head -n 1 "$lat")" = "file,reads,min_us,median_us,max_us" ]
+holds "sensor latency: a hwmon temperature is read eight times" grep -q "hwmon0/temp1_input,8," "$lat"
+holds "sensor latency: a thermal zone is listed" grep -q "thermal_zone0/temp,8," "$lat"
+holds "sensor latency: a label, a limit and a name are not read" [ "$(grep -c 'temp1_label\|temp1_crit\|/name' "$lat")" -eq 0 ]
+holds "sensor latency: min, median and max are in order on every row" \
+  [ "$(awk -F, 'NR>1 && !($3 + 0 <= $4 + 0 && $4 + 0 <= $5 + 0) {n++} END {print n + 0}' "$lat")" -eq 0 ]
+VALIDATE_SYSFS="$fake/sys" VALIDATE_LATENCY_READS=3 "$VM" --sensor-latency "$lat" > /dev/null 2>&1
+holds "sensor latency: the number of reads is the one asked for" grep -q "hwmon0/temp1_input,3," "$lat"
+VALIDATE_SYSFS="$WORK/no-sysfs" "$VM" --sensor-latency "$lat" > /dev/null 2>&1; rc=$?
+expect "sensor latency: a machine with no sensor file gives the header alone" 0 $rc "" ""
+holds "sensor latency: and nothing else" [ "$(wc -l < "$lat")" -eq 1 ]
+
 # ---- more sections are appended below ----
 
 echo

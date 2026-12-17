@@ -57,6 +57,34 @@ flavour=""
 out="./results"
 seconds=20
 soak_hours=0
+
+# Read each sensor file the telemetry reads several times in a row, timing each read, and write
+# min, median and max in microseconds to $1 (CSV). Back to back, because some devices answer a
+# read only so often (an NVMe temperature at most twice a second on a cloud instance: the first
+# two reads are fast and every later one waits 500 ms), and that shows only in reads that follow
+# one another. A file whose read takes over two seconds is not read again.
+sensor_read_latency() {
+  local out="$1" root="${VALIDATE_SYSFS:-/sys}" reps="${VALIDATE_LATENCY_READS:-8}" f i t0 t1 times n
+  echo 'file,reads,min_us,median_us,max_us' > "$out"
+  for f in "$root"/class/hwmon/hwmon*/temp*_input "$root"/class/hwmon/hwmon*/fan*_input \
+    "$root"/class/thermal/thermal_zone*/temp "$root"/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq \
+    "$root"/class/powercap/*/energy_uj "$root"/devices/system/edac/mc/mc*/ce_count \
+    "$root"/devices/system/edac/mc/mc*/ue_count; do
+    [ -r "$f" ] || continue
+    times=""
+    for ((i = 0; i < reps; i++)); do
+      t0=$(date +%s%N)
+      cat "$f" > /dev/null 2>&1
+      t1=$(date +%s%N)
+      times+="$(((t1 - t0) / 1000))"$'\n'
+      [ $((t1 - t0)) -lt 2000000000 ] || break
+    done
+    n=$(printf '%s' "$times" | grep -c .)
+    printf '%s' "$times" | sort -n | awk -v f="$f" -v n="$n" '{a[NR] = $1} END {printf "%s,%d,%d,%d,%d\n", f, n, a[1], a[int((n + 1) / 2)], a[n]}' >> "$out"
+  done
+}
+
+latency_only=""
 quick=0
 ceiling=""
 no_ceiling=0
@@ -76,9 +104,15 @@ while [ $# -gt 0 ]; do
     --searches) [ $# -ge 2 ] || usage; searches="$2"; shift 2 ;;
     --negative-control) [ $# -ge 2 ] || usage; negative="$2"; shift 2 ;;
     --soak-hours) [ $# -ge 2 ] || usage; soak_hours="$2"; shift 2 ;;
+    --sensor-latency) [ $# -ge 2 ] || usage; latency_only="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
+# Only the sensor read times, to a file: what the sensors step does, and what the tests run.
+if [ -n "$latency_only" ]; then
+  sensor_read_latency "$latency_only"
+  exit 0
+fi
 if [ -z "$binary" ] || [ -z "$label" ] || [ -z "$flavour" ]; then usage; fi
 case "$flavour" in static | dynamic | deb | build) ;; *) usage ;; esac
 [[ "$label" =~ ^[A-Za-z0-9-]+$ ]] || { echo "validate-machine: the label is letters, digits and '-'" >&2; exit 2; }
@@ -336,6 +370,14 @@ echo "stress_starts=$stress_started" >> "$env_file"
 sentinels=0
 if [ "$sensor" -eq 1 ]; then
   mkdir -p "$logs/sensors"
+  # Before anything loads the machine: how long each sensor file takes to read, back to back.
+  sensor_read_latency "$logs/sensors/latency.csv"
+  slowest_ms="$(awk -F, 'NR>1 && $5 + 0 > m {m = $5} END {printf "%d", m / 1000}' "$logs/sensors/latency.csv")"
+  slow_files="$(awk -F, 'NR>1 && $5 + 0 >= 50000 {n++} END {print n + 0}' "$logs/sensors/latency.csv")"
+  {
+    echo "sensor_slowest_read_ms=$slowest_ms"
+    echo "sensor_files_slower_than_50_ms=$slow_files"
+  } >> "$env_file"
   {
     echo '$ every hwmon and thermal-zone file the kernel gives a temperature, with its value'
     for f in "$sysfs"/class/hwmon/hwmon*/name "$sysfs"/class/hwmon/hwmon*/temp*_* "$sysfs"/class/hwmon/hwmon*/update_interval \
