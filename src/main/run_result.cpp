@@ -120,10 +120,26 @@ std::string edac_blind_notes(const results::RunResult& result) {
 
 }  // namespace
 
+std::string slow_source_lines(const std::vector<SourceCost>& costs, std::int64_t interval_ns) {
+  std::ostringstream text;
+  for (const SourceCost& cost : costs) {
+    if (cost.reads == 0 || cost.max_ns <= interval_ns / 2) {
+      continue;
+    }
+    const auto mean = cost.total_ns / static_cast<std::int64_t>(cost.reads);
+    text << "telemetry: reading " << cost.source << " took " << seconds(cost.max_ns)
+         << " at most and " << seconds(mean) << " on average over " << cost.reads
+         << " read(s), against a sample interval of " << seconds(interval_ns)
+         << ": the controller waited for it every round, so its ticks were as long\n";
+  }
+  return text.str();
+}
+
 std::string summary_text(const results::RunResult& result, const controller::RunReport& report,
                          const telemetry::TimelineView& timeline,
                          const statistics::Summarizer& summarizer,
-                         const std::vector<results::FingerprintGap>& gaps) {
+                         const std::vector<results::FingerprintGap>& gaps,
+                         const std::vector<SourceCost>& costs) {
   std::ostringstream text;
   text << "verdict: " << results::describe(result.verdict) << "\n";
   if (report.temperature_stop.has_value()) {
@@ -147,7 +163,7 @@ std::string summary_text(const results::RunResult& result, const controller::Run
       text << " (" << std::fixed << std::setprecision(4)
            << *result.observers.controller_overhead * 100.0 << " % of one CPU)";
     }
-    text << "\n";
+    text << "\n" << slow_source_lines(costs, sampling.interval_ns);
   }
   if (sampling.fault.has_value()) {
     text << "telemetry fault: " << *sampling.fault << "\n";

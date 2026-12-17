@@ -42,8 +42,8 @@ Measured directly on the machine this project is being developed on, rather than
 ```text
 distro     Ubuntu 24.04.4 LTS
 kernel     6.18.44          x86_64
-glibc      2.39             symbols to GLIBC_2.39
-libstdc++  GLIBCXX_3.4.33
+glibc      2.39             symbols to GLIBC_2.39 (what the system provides)
+libstdc++  GLIBCXX_3.4.33   (what the system provides)
 gcc        13.3.0
 clang      18.1.3
 cmake      3.28.3
@@ -85,7 +85,7 @@ built against.
 | Clang | **18.1.3** | 18 | build | Required for `llvm-cov` and sanitizers |
 | CMake | **3.28.3** | 3.28 | build | Matches the 24.04 baseline |
 | Ninja | 1.11.1 | any | build | |
-| libstdc++ | GLIBCXX_3.4.33 | 3.4.33 (dynamic) / **n/a** (static) | build | Static build removes the floor |
+| libstdc++ | GLIBCXX_3.4.33 | 3.4.32 (dynamic) / **n/a** (static) | build | Static build removes the floor. The floor is what the binary asks for, measured on 2026-12-17 with `objdump -T loadforge | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1` (and `GLIBCXX_`) on the dynamic Release build of `a327d76` (GCC 13.3.0, Ubuntu 24.04.4): up to `GLIBCXX_3.4.32` and `GLIBC_2.34`. The system's 3.4.33 is what 24.04 provides |
 
 ### Runtime platform
 

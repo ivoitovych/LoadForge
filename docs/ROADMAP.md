@@ -23,7 +23,22 @@ work continues.
   (`reviews/review-response-2026-10-20-0352-UTC.md`): three findings, all
   accepted, items 10b to 10d. It covered supervision only; the rest of the tree
   and every stream PR still have had no outside reviewer.
-- **Branch protection on `main`.** Owner-only: a repository setting.
+- **Branch protection on `main`.** Owner-only: a repository setting. Unset on 2026-12-17
+  (`protected` is `false`). The checks to require are the `ci`, `coverage`, `sanitizers`,
+  `portability` and `licensing` jobs, with a pull request and no required approvals (a solo
+  maintainer would block themselves); not the weekly `mutation` and `soak` runs.
+- **Merged branches.** Owner-only: 117 of the 119 remote branches are merged into `main` and
+  remain; the credential this work runs under cannot delete a ref.
+- **The version, the tag and the release.** Owner's act, after the hardware results: set
+  `project(VERSION 1.0.0)` and an empty `LOADFORGE_MILESTONE` on the release commit, push `v1.0.0`,
+  publish the draft the `release` workflow makes (`packaging/README.md`). The workflow has never run
+  on a tag or by dispatch, and the credential used here cannot dispatch it.
+- **Five questions left for the owner on 2026-10-23.** A shorter first grace for a stop by the
+  temperature ceiling or a signal (34a D6, 34b D3); a run-level `ended_by` in the result schema
+  (34a D8); whether a stopped run's verdict should be `incomplete` and not `clean` (today it prints
+  `verdict: clean` and exits 7 or 130); whether `selftest` should read the cache-line size and not
+  assume 64 (34e); whether real machines need a per-sensor exclusion for the ceiling (34a D2). Item 43
+  prepares the evidence for each.
 
 ## Now — finish M1
 
@@ -38,7 +53,7 @@ work continues.
 | 7 | Documentation reconciliation in one commit | review R-08..R-13, R-19, R-21, R-25, R-27, R-33 | done, #26 |
 | 8 | Fake-worker executable with the misbehaviour catalogue, including a worker that ignores its control pipe (the only real test that the parent-death signal ends a worker); gate: no test-hook symbol in the shipped binary; gate: lock obligations in the ledger | IMPLEMENTATION §10 | done, #29 |
 | 9 | Memory-budget reader (`MemAvailable`, cgroup v1 and v2) and OOM classified from the kernel's record | IMPLEMENTATION §10, journal §1.18 | done, #30 |
-| 10 | M1 exit: every criterion in IMPLEMENTATION §4 met and marked | IMPLEMENTATION §4 | done, #33, pending the mutation verdict: M1 is complete when the first sweep over `src/` reports zero unexplained survivors |
+| 10 | M1 exit: every criterion in IMPLEMENTATION §4 met and marked | IMPLEMENTATION §4 | criteria 1 to 6 met, #33. **M1's last condition, the weekly sweep passing, is NOT met**: the sweep has failed on every scheduled run since 2026-10-26 (eight, to 2026-12-14; the latest had 69 shard jobs, 19 passed, 45 failed, 5 cancelled at the one-hour limit). M1 is complete when a sweep reports zero unexplained survivors: item 35 |
 | 10b | EXT-01: a successful `kill` is not proof the controller caused a SIGKILL death; split attempted from established, never signal a worker that has already exited, report ambiguous provenance, always consult the OOM count; the fake models `kill` on a zombie as the kernel does | external review, reaction plan 2026-10-20 12:30 UTC | done, #79 |
 | 10c | EXT-02: startup as its own supervised phase: the controller beats between forks, each worker's allowance anchored at its own launch, the duration's start decided and documented | external review | done, #80 |
 | 10d | EXT-03: a crash signal names a fault, not its cause; header, operator and verification documents, and abort and software-SIGBUS catalogue cases | external review | done, #81 |
@@ -47,10 +62,10 @@ work continues.
 
 | # | Item | Source | State |
 |---|------|--------|-------|
-| 11 | Pin a Mull release by verified SHA-256 and run the mutation gate end to end in CI; schedule it weekly on `main` | IMPLEMENTATION §4 M0, review R-31 | done, #32; the first full sweep over `src/` reports on its first scheduled run |
-| 11a | Shard the mutation sweep: one job per module under `src/`, each gated on its own (`--scope`), every mutant against the tests that create no process (`RealProcess*` left out and checked), a per-mutant timeout, and a verdict job. The first full run, as one job, was cancelled at six hours | journal §1.26, §2.28 | done, #46; the first sharded run found 56 survivors in six shards (journal §2.28) |
-| 11b | Kill the 56 survivors of the first sharded run, or allowlist each equivalent one with its reason. Per module: `platform`, including moving the pid decisions in `fork_process` and `reap_any_nonblocking` above the seam; `controller` and `worker`; then `topology`, `resources` and `config`. M1 is formally complete when the weekly sweep passes | journal §2.28 | |
-| 12 | clang-tidy over tests and tools, or the scope documented; trust-chain linter versions pinned | review R-07, R-32 | tests: done, #36 (tests/.clang-tidy); tools and linter pins open |
+| 11 | Pin a Mull release by verified SHA-256 and run the mutation gate end to end in CI; schedule it weekly on `main` | IMPLEMENTATION §4 M0, review R-31 | done, #32. The first scheduled run was 2026-10-26 09:04 UTC (the cron says 03:17) and failed, as did the seven after it |
+| 11a | Shard the mutation sweep: one job per module under `src/`, each gated on its own (`--scope`), every mutant against the tests that create no process (`RealProcess*` left out and checked), a per-mutant timeout, and a verdict job. The first full run, as one job, was cancelled at six hours | journal §1.26, §2.28 | done, #46; the first sharded run found 56 survivors in six shards (journal §2.28); the sweep now has 69 shards, one per directory that holds sources |
+| 11b | Kill the 56 survivors of the first sharded run, or allowlist each equivalent one with its reason. Per module: `platform`, including moving the pid decisions in `fork_process` and `reap_any_nonblocking` above the seam; `controller` and `worker`; then `topology`, `resources` and `config`. M1 is formally complete when the weekly sweep passes | journal §2.28 | the 56 survivors of the first sharded run were killed: topology, resources, config #53; controller, worker #54; platform #55 (the pid decisions moved above the seam). **The last sentence is not satisfied**: the weekly sweep has failed on all eight scheduled runs, 2026-10-26 to 2026-12-14. The shards added since cover the other modules, and the latest run's failures are 36 shards at the gate, 9 at the check that its tests create no process, and 5 that hit the one-hour limit. Continued as item 35 |
+| 12 | clang-tidy over tests and tools, or the scope documented; trust-chain linter versions pinned | review R-07, R-32 | tests: done, #36 (`tests/.clang-tidy`). Pinned: ruff `==0.15.8`. ShellCheck now runs over `packaging/*.sh` too. `tools/` holds shell and Python only, so there is no C++ there for clang-tidy. Not pinned: ShellCheck, clang-format-18 and clang-tidy-18 (the package name fixes the major version, and `apt` the rest). Remaining: item 41 |
 | 12a | Contracts first: the workload, verifier and telemetry-source contracts, each with the provider's own tests and the cross-execution harness that runs them against consumers' mocks. M2a to M4 then proceed as parallel streams, one component each | ADR 0003, ADR 0004 | done, this PR: twenty-one contract headers, their suites and references, the fragment mechanism, the stream plan below |
 
 ## Then — the milestones, as streams in waves
@@ -88,6 +103,8 @@ change (ADR 0004, "Changing a contract"):
 - at the end of every wave: the streams' journal fragments folded into
   `docs/JOURNAL.md`, proposed ADRs numbered, `docs/IMPLEMENTATION.md` §3 and §10
   reconciled with what landed, and this file's state brought up to date.
+
+**State on 2026-12-17 UTC.** Everything through 34e is merged except 34d (the hardware half). The temperature ceiling and the graceful stop, which the paragraph below calls open, were built (34a #107, 34b #114). The tree is `main` at `a327d76`, unchanged since 2026-10-23 15:37 UTC. The weekly mutation sweep has failed on every scheduled run since 2026-10-26. The queue from here is the last section of this file.
 
 **State on 2026-10-22 22:11 UTC.** Waves 1 to 4 and the integrations 21 (M3, #87), 11 (M2, #90),
 29 (M5, #96) and 33 (M6, #99) are merged; the contract corrections #92 and #95 are in; the
@@ -166,8 +183,38 @@ Found by stream 34's preparation (`docs/journal/34-release-1-0.md`); each lands 
 
 | # | Item | Source | State |
 |---|------|--------|-------|
-| 34a | Enforce `limits.max_temperature_c` from the sampled telemetry: a reading at or above the ceiling stops every worker, the run ends with its own exit code and says which sensor and what it read; the banner stops saying NOT ENFORCED where a temperature can be read, and says why where it cannot | PLAN (safety limits, emergency stop); `src/controller/safety.cpp` | done, this change |
-| 34b | SIGINT and SIGTERM stop the run gracefully: workers stopped, the report and the journal written, exit code stated | stream 34 finding 2 | done, this change |
-| 34c | Documents that disagree with the tree: the hardware-failure issue template's `loadforge selftest`, `benchmark`/`selftest` in PLAN and verification.md, ShellCheck over `packaging/`, IMPLEMENTATION §10's M1 state | stream 34 finding 3 | done, this change |
+| 34a | Enforce `limits.max_temperature_c` from the sampled telemetry: a reading at or above the ceiling stops every worker, the run ends with its own exit code and says which sensor and what it read; the banner stops saying NOT ENFORCED where a temperature can be read, and says why where it cannot | PLAN (safety limits, emergency stop); `src/controller/safety.cpp` | done, #107 |
+| 34b | SIGINT and SIGTERM stop the run gracefully: workers stopped, the report and the journal written, exit code stated | stream 34 finding 2 | done, #114 |
+| 34c | Documents that disagree with the tree: the hardware-failure issue template's `loadforge selftest`, `benchmark`/`selftest` in PLAN and verification.md, ShellCheck over `packaging/`, IMPLEMENTATION §10's M1 state | stream 34 finding 3 | done, with the R0 documents #104 to #106 |
 | 34d | The hardware half of M7: the checklist run on the owner's machines, both architectures, live media | stream 34 brief | waits for the owner |
-| 34e | loadforge selftest: the golden digest and one short verified unit per workload with its oracle, a triage command | PLAN F2; reviews/reaction-plan-2026-10-23-0030-UTC.md | done, this change |
+| 34e | loadforge selftest: the golden digest and one short verified unit per workload with its oracle, a triage command | PLAN F2; reviews/reaction-plan-2026-10-23-0030-UTC.md | done, #115 |
+
+The internal review of 2026-10-22 (`reviews/reaction-plan-2026-10-23-0030-UTC.md`; the reports and verdicts landed in #108) was answered in five parts, all merged:
+
+| # | Item | Source | State |
+|---|------|--------|-------|
+| R0 | The release version without a trailing hyphen (D1, #103); the validation guide, packaging notes and CONTRIBUTING (#104); ADRs numbered 0005 to 0010 and amendments (#105); the design documents reconciled with the tree (#106) | reaction plan | done, #103 to #106 |
+| R1 | ipc, the worker, the schedule and journal replay: A1, A2, A8, A9, C7a, C7b | reaction plan | done, #110 |
+| R2 | The controller and the command line: A3, A4 (label), A5, C1 to C6, C7c | reaction plan; `docs/journal/r2-review-fixes.md` | done, #111 |
+| R3 | `explore`: B1, B2, B3, B5, B6 (wording), B7, B8, B10, B11, B12 | reaction plan; `docs/journal/r3-explore-fixes.md` | done, #112; findings B4 and B9 stay open (`docs/JOURNAL.md` §6) |
+| R4 | The README, `docs/safety.md`, `docs/architecture.md`: D2, D3, D4, D7, D8, D9, D12 | reaction plan | done, #113 |
+
+## Now: from here to 1.0 (2026-12-17 UTC)
+
+The evidence for each line is `reviews/completion-audit-2026-12-17-0354-UTC.md` (§9 and §10). Items 34d and the owner-only items above are not repeated. A decision met on the way is researched until the evidence settles it, and recorded; it is not put to the owner unprepared.
+
+| # | Item | Source | State |
+|---|------|--------|-------|
+| 35 | Make the weekly mutation sweep pass: the shards that cannot run or finish (9 fail the check that their tests create no process, 5 reach the one-hour limit), then the surviving mutants, verification first. Closes M1's last condition, M2a exit criterion 6 and requirement 9 | audit §5, §9 item 1; items 10 and 11b | in progress: two changes under way, one for the shards that cannot run or finish, one for the surviving mutants |
+| 36 | Reconcile the documents with the tree (audit §6), this file, the journal (fold of fragments 34a, 34b, 34e, r2, r3; the open threads of the reaction plan) and today's session log | audit §6, §9 item 2 | this change |
+| 37 | Correct the specification figures that are wrong in the tree: adaptive mesh's "about 50 leaves in a cell" (88 measured) and "6913 leaves in all" (4096 holds), and the particles test named `...TheDefaultIsOne` that asserts 2. A contract change (ADR 0004), its own pull request | `docs/JOURNAL.md` §6; audit §6 D9 | open |
+| 38 | Signals during the setup, the isolation re-runs and the writing of the result files take the default action; a signal in the last tick is dropped. Research first: how long the setup takes on the slowest machine, and what the re-run ladder does on a stop | `docs/journal/34b-graceful-stop.md` D2, "What is not done" | open |
+| 39 | Explain two single test failures, each seen once in CI: `CliJournal.ARunWritesItAndTheNextOneSaysHowItEnded` (#114) and `ControlOverRealWorkers.ADutyCycleMakesOneWorkerDoLessThanItsNeighbour` (#115). Stress both under load and under the coverage build with `--timeout 900`, keep the output, change nothing before it is read | `docs/JOURNAL.md` §4.23, §6 | open |
+| 40 | The explore load window starts at the last launch, not at the controller's first tick of load: record a start instant in the controller. Measure the size first | reaction plan B4 | open |
+| 41 | Pin ShellCheck, clang-format-18 and clang-tidy-18 by version, or document why the major version is enough; document that `tools/` has no C++ | item 12; review R-07, R-32 | open |
+| 42 | `tools/capture-sysfs.sh`: planned for M3, never built; it is how a contributor sends the `/sys` and `/proc` of a real machine (the F21 captures) | `docs/IMPLEMENTATION.md` §8; `docs/JOURNAL.md` §6 | open |
+| 43 | One page per owner question (the five in "Standing items"), with the options, the measurements that can be made without the owner's machines, and the evidence that settles it; the schema change and the `incomplete` verdict written as two unmerged changes | audit §10 | pages written 2026-12-17 (`docs/research/`): the five questions, each with options, evidence and a brief; the owner's share is stated on each page |
+| 44 | Scripts that shrink the hardware validation: a thermal step for `packaging/validate-machine.sh` (five searches, the same worst case, overlapping intervals, written to the results file); a summary writer for `tests/hardware/`; one script that assembles the stick and runs section 4 and the live-medium steps; the ceiling check of `docs/hardware-validation.md` §8.6 | audit §10; 34d | open |
+| 45 | Rehearse the release workflow on a throwaway pre-release tag, to run its tag path and its `publish` job, which have never run | audit §10; `docs/journal/34-release-1-0.md` D4, D5 | research written (`docs/research/release-rehearsal-2026-12-17-0517-UTC.md`); recommends a dispatch input that makes and deletes an untagged draft; rehearsal not run |
+| 46 | A five-hour real run of the mixed workload: M5 criterion 1 has only the two-hour nightly soak behind it (`MixedSoak.AFiveHourScheduleIsMadeWholeAndKeepsEveryCountInRange` checks the schedule's counts, not a run). Covered by the six-hour hardware soak (34d), or a one-off run on a CI runner | audit §4 M5 | open |
+| 47 | A stopped run (the ceiling, SIGINT, SIGTERM) prints `verdict: clean` beside its exit code 7, 130 or 143. Decided with the owner's question on `incomplete` (item 43), not before | audit §7.2; `docs/JOURNAL.md` §6 | open |

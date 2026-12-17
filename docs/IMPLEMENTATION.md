@@ -32,7 +32,7 @@ machine, run it for five hours, and act on what it says.** Concretely:
 
 | # | 1.0 requires | Milestone |
 |---|---|---|
-| 1 | Eleven verified workloads, each with an independent oracle and a declared determinism class, and a twelfth run (mixed, with cycling) that schedules them | M2a–M5 |
+| 1 | Eleven verified workloads, each with an independent oracle and a declared determinism class, and a twelfth run (`mixed`) that schedules them; `cycling` is a further scheduled run of one workload, not a workload (README, `loadforge --help`) | M2a–M5 |
 | 2 | Both verification contracts demonstrated — exact and bounded — plus `VerificationNotPerformed` | M2a, M2b |
 | 3 | A controller that survives every way a worker can die, and reports the telemetry leading up to it | M1, M5 |
 | 4 | Full Load Signature from every telemetry source, degrading correctly where a source is absent | M3 |
@@ -331,7 +331,7 @@ The coverage obligation is identical at every milestone and is therefore stated 
 
 ### M0 — Foundation ✅ complete
 
-Delivered: CMake with seven presets; the 100% coverage gate; the coverage-exclusion gate;
+Delivered: CMake with seven presets (eight configure presets besides `base` today); the 100% coverage gate; the coverage-exclusion gate;
 the cross-architecture determinism digest; supply-chain manifest reconciliation; fetch
 centralization; SPDX, DCO, attribution and action-pin gates; ShellCheck and Ruff; a
 verified-static release artifact; the 26.04 canary; the mutation gate; `core/` and
@@ -498,9 +498,8 @@ memory cgroup, reported `kOomKilled` beside a fault, run as root in CI); the "ex
 before the deadline stop" row had no T7 test; and a worker whose controller died before its
 started record reported its own setup failure instead of the controller lost. **M1 is not
 yet marked complete:** the obligation every milestone exits under includes the mutation
-gate, and the pinned Mull has not yet swept `src/`. M1 is complete when its first run
-(scheduled 2026-10-26 03:17 UTC, or an owner's dispatch before then) reports zero
-unexplained survivors.
+gate, and the weekly sweep has not passed. M1 is complete when a sweep reports zero
+unexplained survivors. *(Updated 2026-12-17 UTC. The cron is `17 3 * * 1`, but the first scheduled run started at 2026-10-26 09:04 UTC, about six hours late. It failed, and so did the seven after it, to 2026-12-14; see §10.)*
 
 **Blocked on:** nothing. Q10 is closed — multiple worker processes, one executable
 (`PLAN.md` §4.6) — which was the only decision M1 could not start without, because it
@@ -776,6 +775,20 @@ These are risks to *building it*, distinct from the product risks in `PLAN.md` �
 
 ## 10. Status
 
+**Status on 2026-12-17 UTC (written 2026-12-17; the tree is `main` at `a327d76`, unchanged since 2026-10-23 15:37 UTC).**
+M0 to M6 are built and merged. M7's software items are built: the temperature ceiling (34a, #107),
+the graceful stop (34b, #114), the document corrections (34c) and `loadforge selftest` (34e, #115);
+the confirmed findings of the internal review are fixed (R0 to R4, #103 to #106, #110 to #113). **Not
+met:** M1's last condition, M2a exit criterion 6 and requirement 9 (the mutation clause), because the
+weekly sweep has failed on every scheduled run since 2026-10-26: the latest, 2026-12-14, had 69 shard
+jobs, of which 19 passed, 45 failed and 5 were cancelled at the one-hour limit. Work on it is under
+way (`docs/ROADMAP.md`, item 35). **Needing hardware:** M7's validation (34d), the T11 thermal result
+(M2b criterion 5, M6's real-hardware clause), the hardware soak. **Needing the owner:** branch
+protection, the version and the release, an outside review, and five questions
+(`docs/journal/34a-temperature-ceiling.md` D6, D8, `34e-selftest.md`). The evidence for every line is
+`reviews/completion-audit-2026-12-17-0354-UTC.md`.
+
+
 **Status on 2026-10-22 23:42 UTC: M0 to M6 are built and merged (M2 #90, M3 #87, M5 #96,
 M6 #99, with the contract corrections #92 and #95). M1's last condition, a first mutation
 sweep that reports clean, has not run yet. M6's thermal half and the whole of M7's hardware
@@ -824,7 +837,7 @@ reached GitHub's six-hour limit and was cancelled with no report; the sweep now 
 per module against the tests that create no process (JOURNAL §1.26, §2.28). Its first sharded
 run found 56 survivors in six of nine shards (platform 23, controller 10, topology 10, worker 8,
 resources 4, config 1); all were later killed or removed and none is allowlisted (JOURNAL §2.28).
-No clean weekly sweep is recorded yet; the first is scheduled for 2026-10-26 03:17 UTC. M1 is marked complete here and in §4 when a sweep reports zero
+No clean weekly sweep is recorded: the first ran on 2026-10-26 (09:04 UTC; the cron says 03:17) and every scheduled run since has failed, eight to 2026-12-14 (see the 2026-12-17 status above). M1 is marked complete here and in §4 when a sweep reports zero
 unexplained survivors; a survivor is a test to strengthen first. Recorded and not an exit criterion: a worker's grandchild outlives a controller that
 is itself `SIGKILL`ed (JOURNAL §2.20); the real worker forks nothing.
 
