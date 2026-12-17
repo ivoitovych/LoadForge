@@ -16,6 +16,7 @@
 // the "intended change" a golden vector exists to notice.
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -77,7 +78,9 @@ class MockWorkload final : public workloads::Workload {
   /// The size of the scratch the last compute() was given: what a caller
   /// provides is the workload's to observe, and a golden record must provide
   /// the plan's scratch for every thread of the executor.
-  [[nodiscard]] std::size_t scratch_given() const noexcept { return scratch_given_; }
+  [[nodiscard]] std::size_t scratch_given() const noexcept {
+    return scratch_given_.load(std::memory_order_relaxed);
+  }
 
   void generate(std::uint64_t index, std::span<std::byte> input) const noexcept override {
     rng::fill_stream(seed_, index, input);
@@ -86,7 +89,7 @@ class MockWorkload final : public workloads::Workload {
   void compute(std::uint64_t /*index*/, std::span<const std::byte> input,
                std::span<std::byte> output, std::span<std::byte> scratch,
                worker::Executor& executor) const noexcept override {
-    scratch_given_ = scratch.size();
+    scratch_given_.store(scratch.size(), std::memory_order_relaxed);
     const std::size_t words = input.size() / 8;
     const std::size_t chunks = plan_.decomposition;
     std::array<std::uint64_t, kMaxDecomposition> sums{};
@@ -130,7 +133,9 @@ class MockWorkload final : public workloads::Workload {
   workloads::Plan plan_;
   std::uint64_t seed_;
   Flavor flavor_;
-  mutable std::size_t scratch_given_ = 0;
+  // Atomic because the contract lets distinct units be computed at once, and
+  // every one of them records what it was given.
+  mutable std::atomic<std::size_t> scratch_given_{0};
 };
 
 /// Runs every index on the calling thread, in order.
