@@ -85,7 +85,7 @@ ready for M0. One finding is fundamental; the rest correct or sharpen existing t
 | Change | Origin |
 |---|---|
 | **F18 — corrupted input can silently redefine the expected answer.** `compress(X′) → decompress → X′` compared against `X′` passes perfectly; the residual `‖A′x − b‖` is small when `A` itself was corrupted. For a tool built to detect RAM corruption this is a hole through the middle of M2a. Closed by verifying input against regenerated truth, and protecting control state. | Review — **new finding, fundamental**; withdraws my "self-oracular" claim |
-| **F19 — the runtime-platform question is about ABI, not kernel.** A 24.04-linked binary demands `GLIBC_2.39`/`GLIBCXX_3.4.33` symbols absent on 22.04 and will not start there, whatever the kernel. Resolved with a fully static release artifact, verified buildable here. | Review — **new finding**, and it affects M0 |
+| **F19 — the runtime-platform question is about ABI, not kernel.** A 24.04-built binary demands libstdc++ symbols (up to `GLIBCXX_3.4.32`, 2026-12-17) that 22.04's libstdc++ lacks and will not start there, whatever the kernel; its glibc floor is `GLIBC_2.34`, which 22.04 meets. Resolved with a fully static release artifact, verified buildable here. | Review — **new finding**, and it affects M0 |
 | **F17 generalized from verification to all observer activity** — telemetry sampling, `perf_event` reads, journal `fsync`, remote sink. The F16/F17 tension is resolved by mode, as §4.4 resolved the cool-down question. | Review — rev. 6 was too narrow |
 | **`PR_SET_PDEATHSIG` lifecycle.** It is not retroactive, and its "parent" is the creating *thread*, not the process. Both are races. Settled: `prctl` first, then verify `getppid()`; fork workers from a long-lived thread, before the controller starts background threads. | Review — closes a race in rev. 6 |
 | **Error records split into `ExactBitCorruption` and `NumericalVerificationFailure`.** XOR delta and popcount are meaningless for a bounded FP breach, where no expected bit pattern exists; those fields are now null and reported not-applicable rather than fabricated. *(Present state, 2026-10-23 00:15 UTC: the bounded-failure record has no such fields at all, null or otherwise; see `result-schema.md`.)* | Review — **rev. 6 was internally inconsistent** with its own determinism scoping |
@@ -950,7 +950,14 @@ Measured on this reference platform:
 | glibc | **2.39** — symbols up to `GLIBC_2.39` | 2.35 |
 | libstdc++ | up to `GLIBCXX_3.4.33` | up to `GLIBCXX_3.4.30` |
 
-A binary linked on 24.04 acquires versioned symbol requirements that simply do not exist
+*(Correction, 2026-12-17 UTC. The table is what each system's libraries provide. What the
+binary asks for is less: measured on 2026-12-17 with `objdump -T loadforge | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1` (and `GLIBCXX_`) on the dynamic Release build of `a327d76` (GCC 13.3.0, Ubuntu 24.04.4) shows
+the dynamic build needs up to `GLIBC_2.34` and `GLIBCXX_3.4.32`. So the first thing to fail
+on 22.04 is libstdc++ (`GLIBCXX_3.4.31` and `.32` are missing), not glibc. The same figures
+are in `docs/hardware-validation.md` §5 and `docs/journal/34-release-1-0.md`.)*
+
+A binary linked on 24.04 acquires versioned symbol requirements (libstdc++'s, in practice;
+see the correction above) that do not exist
 on 22.04, and fails to start there — regardless of kernel version. glibc's own guidance
 is to build on the oldest system you intend to support. So "reference platform" and
 "minimum runtime" are two different decisions, and only the first has been made.
@@ -1065,7 +1072,7 @@ Three things follow, and all three are now in place:
 3. The gate reads **two** renderings — IDE text and SARIF — and fails if they disagree, so
    a future format change surfaces as a contradiction rather than a wrong verdict.
 
-*(History: this is the limitation as it stood when F21 was written. Since then Mull 0.34.2 has been pinned by SHA-256 and the integration test and the gate are run in `mutation.yml`, weekly, one job per module; the first clean sweep over `src/` is still to be recorded. See `IMPLEMENTATION.md` §4 and `ROADMAP.md` item 11.)*
+*(History: this is the limitation as it stood when F21 was written. Since then Mull 0.34.2 has been pinned by SHA-256 and the integration test and the gate are run in `mutation.yml`, weekly, one job per module; no clean sweep over `src/` has been recorded: the weekly run has failed on every scheduled run from 2026-10-26 to 2026-12-14. See `IMPLEMENTATION.md` §4 and `ROADMAP.md` item 11.)*
 
 The honest limitation, recorded because it is the whole point of the finding: **the
 integration test has not been run.** Mull is not pinned, and this environment cannot reach
@@ -1977,17 +1984,17 @@ for coverage.
 
 | # | Milestone | Contents | Exit criterion |
 |---|---|---|---|
-| **M0** ✅ | Foundation | Scaffolding, CMake + seven presets, CI workflows (ten today), **100% line/branch coverage gate**, **reviewed-exclusion gate**, **supply-chain manifest reconciliation**, **fetch centralization**, **cross-architecture determinism digest**, clang-tidy/format, ShellCheck/Ruff, SHA-pinned actions, ADR process, SPDX + licence + DCO checks, scalar-SIMD job, CONTRIBUTING + issue/PR templates, **static release build (F19)**, `core` and `main` | **Met.** Green CI on **{x86-64, ARM64} × {GCC 13, Clang 18}**; 100% line and branch with zero exclusions; scalar build passing on both arches; static artifact built and verified. *(Two items were carried at the time: the mutation gate, since pinned to Mull 0.34.2 and run weekly (F21); and `main` unprotected, which remains the owner's to set.)* |
-| **M1** ✅ (built; the first clean weekly mutation sweep is still to be recorded) | Core framework + supervision | `core`, `platform`, `topology`, `config`, `worker/scheduler`, **controller/worker process split with the `PR_SET_PDEATHSIG` lifecycle settled (F9)**, console reporter | Controller runs a null workload for a configured duration, honours limits, survives a deliberately crashed worker and reports it correctly |
+| **M0** ✅ | Foundation | Scaffolding, CMake + seven presets (eight configure presets besides `base` today), CI workflows (ten today), **100% line/branch coverage gate**, **reviewed-exclusion gate**, **supply-chain manifest reconciliation**, **fetch centralization**, **cross-architecture determinism digest**, clang-tidy/format, ShellCheck/Ruff, SHA-pinned actions, ADR process, SPDX + licence + DCO checks, scalar-SIMD job, CONTRIBUTING + issue/PR templates, **static release build (F19)**, `core` and `main` | **Met.** Green CI on **{x86-64, ARM64} × {GCC 13, Clang 18}**; 100% line and branch with zero exclusions; scalar build passing on both arches; static artifact built and verified. *(Two items were carried at the time: the mutation gate, since pinned to Mull 0.34.2 and run weekly (F21); and `main` unprotected, which remains the owner's to set.)* |
+| **M1** ✅ (built; the weekly mutation sweep has failed on every scheduled run since 2026-10-26, so its last condition is not met) | Core framework + supervision | `core`, `platform`, `topology`, `config`, `worker/scheduler`, **controller/worker process split with the `PR_SET_PDEATHSIG` lifecycle settled (F9)**, console reporter | Controller runs a null workload for a configured duration, honours limits, survives a deliberately crashed worker and reports it correctly |
 | **M2a** ✅ | First vertical slice — **exact** verification | Compression/integrity workload + `verification` (oracle, checksum, isolation) + **input-integrity re-verification (F18)** + minimal telemetry capability probe | `loadforge stress --test compression` runs end to end; each `ExactBitCorruption` classification asserted by fault injection; a corrupted **input** caught as such; `VerificationNotPerformed` produced and kept out of fault isolation; capability set reported at start; **the mutation gate demonstrated against real Mull** (carried from M0 — M2a cannot close without it, since from here it is the primary quality signal) |
 | **M2b** ✅ | Second slice — **bounded** verification | Dense linear algebra + residual verification + FP/SIMD/FMA policy (F1); **`FpEnvironment` contract (F15)**; first vectorized kernel, so AVX2 and NEON land together behind one dispatch seam | Both verification contracts demonstrated; determinism class enforced on both arches; first meaningful thermal result |
 | **M3** ✅ | Full telemetry + Load Signature | All sources incl. **EDAC (F13)**, sampler, timeline, CSV/JSON reporters, statistics, **versioned schema + run fingerprint (F12)**, **per-provider remediation (F3)**, **verification duty cycle (F17)** | Full Load Signature from fixtures; correct degradation on every hostile fixture; 100% gate still passing; **mutation gating extended** to every module under `src/` (one job per module, weekly) |
 | **M4** ✅ | Workload breadth | Remaining workloads (3–11) + primitives layer | Each has an independent oracle, invariants, determinism and fault-injection tests |
 | **M5** ✅ | Dynamic mixed + cycling | Flagship mixed test (§17), thermal/power cycling (§35), **crash journal (F16)** — required before serious multi-hour runs | A five-hour schedule completes with continuous verification |
 | **M6** ✅ | Explore | Search strategy, objectives, drift correction, confidence reporting (F5) | Repeatable worst-case discovery with reported variance on real hardware |
-| **M7** (in progress: ROADMAP items 34a to 34e) | Hardening / 1.0 | Docs, packaging, manual hardware validation | Multi-machine validation; no known correctness defects |
+| **M7** (in progress: 34a to 34c and 34e are built; 34d, the hardware half, waits for the owner's machines; the queue is ROADMAP) | Hardening / 1.0 | Docs, packaging, manual hardware validation | Multi-machine validation; no known correctness defects |
 
-*(Status, 2026-10-23 00:15 UTC: a tick means built and merged. Exit criteria that need real hardware, the "real hardware" clause of M6 among them, are carried by the hardware half of M7, ROADMAP item 34d, which waits for the owner's machines.)*
+*(Status, 2026-10-23 00:15 UTC: a tick means built and merged. Exit criteria that need real hardware, the "real hardware" clause of M6 among them, are carried by the hardware half of M7, ROADMAP item 34d, which waits for the owner's machines.)* *(Added 2026-12-17 UTC: those criteria are M2b's fifth, the first thermal result on real hardware, recorded as NOT MET in `tests/hardware/m2b-thermal-2026-10-20-2212-UTC.md`, and M6's real-hardware clause. M1's mutation clause is also unmet; see §11.)*
 
 **Every milestone carries the same standing coverage obligation**, stated once rather
 than repeated per row: it exits at 100% line and branch coverage with zero unexplained
@@ -2068,8 +2075,9 @@ research-flavoured one and is correctly last.
    agreed?
 11. **Minimum runtime platform** *(reframed in rev. 7 — was "minimum supported kernel")*.
     The review is right that the binding constraint is **userspace ABI, not kernel
-    version**: a 24.04-linked binary needs `GLIBC_2.39` and `GLIBCXX_3.4.33` symbols that
-    22.04 does not have, and will not start there whatever the kernel. **F19 resolves the
+    version**: a 24.04-built binary needs libstdc++ symbols (up to `GLIBCXX_3.4.32`; glibc only up to
+    `GLIBC_2.34`, measured 2026-12-17) that 22.04 does not have, and will not start there
+    whatever the kernel. **F19 resolves the
     hard part** with a fully static release artifact for live/rescue media. What remains
     for you to confirm is narrower: *is Ubuntu 24.04 the declared minimum for the
     **dynamically-linked** build?* *Recommendation: yes — with the static artifact
@@ -2080,7 +2088,9 @@ research-flavoured one and is correctly last.
 
 ## 11. Status and next step
 
-**State on 2026-10-23 00:15 UTC.** M0 to M6 are built and merged: all eleven workloads with their oracles, the mixed and cycling runs, the crash journal, the telemetry sources, the reporters and explore. Ten CI workflows run. Mull 0.34.2 is pinned by SHA-256 and the mutation gate runs weekly, one job per module (the first clean sweep over `src/` is scheduled for 2026-10-26 03:17 UTC and is not yet recorded). M7 is in progress: the remaining items are 34a to 34e in [`ROADMAP.md`](ROADMAP.md), which is the work queue and holds the current state. `loadforge selftest` (34e) and benchmark mode are not built; benchmark mode is not in 1.0.
+**State on 2026-12-17 UTC.** The text of the next paragraph, dated 2026-10-23 00:15 UTC, is kept as a record. Since then: 34a, 34b, 34c and 34e are merged (#107, #114, #115), `loadforge selftest` is built, and benchmark mode is still not in 1.0. The weekly mutation sweep ran for the first time on 2026-10-26 and has failed on every scheduled run since (eight, to 2026-12-14), so M1's last condition is not met. The queue is in [`ROADMAP.md`](ROADMAP.md) ("Now: from here to 1.0").
+
+**State on 2026-10-23 00:15 UTC.** M0 to M6 are built and merged: all eleven workloads with their oracles, the mixed and cycling runs, the crash journal, the telemetry sources, the reporters and explore. Ten CI workflows run. Mull 0.34.2 is pinned by SHA-256 and the mutation gate runs weekly, one job per module (its first run was scheduled for 2026-10-26 03:17 UTC; see the 2026-12-17 state above). M7 is in progress: the remaining items are 34a to 34e in [`ROADMAP.md`](ROADMAP.md), which is the work queue and holds the current state. `loadforge selftest` (34e, built since) and benchmark mode were not built; benchmark mode is not in 1.0.
 
 The rest of this section is the status as written when M0 landed, kept as its record.
 

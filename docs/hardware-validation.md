@@ -169,8 +169,9 @@ The script cannot see these. Write what you see in the results file's OWNER sect
   and the report calls absent is a finding. A sensor the report calls present that has no
   physical meaning (a temperature that does not move under load) is a finding too.
 - The **temperatures and fan** with a tool of your own (`sensors` from lm-sensors, or the
-  firmware's display), because LoadForge 1.0 does not enforce a temperature limit
-  (`docs/safety.md` §1). Stop the run by hand if the machine is hotter than you accept.
+  firmware's display), because the ceiling is yours to set and a run without one is not
+  stopped for heat (`docs/safety.md` §1, §2; the ceiling is enforced since #107, so give
+  the runs `--max-temperature` too). Stop the run by hand if the machine is hotter than you accept.
 - Anything odd: a fan that changes pitch, a throttle noticed in the frequency, a message
   in `dmesg` (`sudo dmesg | tail -50` afterwards: machine-check, thermal throttling,
   EDAC, I/O errors).
