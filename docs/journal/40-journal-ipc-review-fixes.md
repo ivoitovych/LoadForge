@@ -1,4 +1,4 @@
-# Journal fragment 38 — the findings of the outside review of the journal and ipc fixes
+# Journal fragment 40 — the findings of the outside review of the journal and ipc fixes
 
 **Written:** 2026-12-17 08:00 UTC
 **Work item:** the review of #110 (`reviews/review-response-2026-12-17-0406-UTC.md`); verdicts and evidence in `reviews/reaction-plan-external-review-2026-12-17-0800-UTC.md`.
