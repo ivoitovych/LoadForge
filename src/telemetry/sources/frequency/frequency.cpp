@@ -141,7 +141,8 @@ std::optional<double> utilisation(CpuTicks previous, CpuTicks current) noexcept 
   constexpr std::uint64_t kBackwards = std::uint64_t{1} << 63U;
   const std::uint64_t busy = counter_delta(previous.busy, current.busy, std::nullopt);
   const std::uint64_t total = counter_delta(previous.total, current.total, std::nullopt);
-  if (busy >= kBackwards || total >= kBackwards || total == 0 || busy > total) {
+  // A busy advance past half the range is also past the total's, so busy > total covers it.
+  if (total >= kBackwards || total == 0 || busy > total) {
     return std::nullopt;
   }
   return static_cast<double>(busy) / static_cast<double>(total);

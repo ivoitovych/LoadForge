@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "verification/oracle/monte_carlo/monte_carlo_oracle.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -48,16 +50,18 @@ class MonteCarloOracle final : public Oracle {
                        "evidence is not a monte carlo unit's input and output size");
     }
     std::optional<Failure> worst;
-    for (std::size_t m = 0; m < spec::kSampledBatches; ++m) {
+    for (const std::size_t m : std::views::iota(std::size_t{0}, spec::kSampledBatches)) {
       const std::uint64_t batch = spec::sampled_batch(evidence.index, m);
       const double reference = replay_batch_sum(load_le64(evidence.input, batch * 8));
       const auto computed =
           std::bit_cast<double>(load_le64(evidence.output, batch * sizeof(double)));
       const double residual = std::abs(computed - reference);
       const double tolerance = spec::tolerance(reference);
-      // The negation is the point: a NaN residual is not within tolerance.
-      if (!(residual <= tolerance) && (!worst.has_value() || batch < worst->batch)) {
-        worst = Failure{batch, residual, tolerance};
+      // A NaN residual is not within tolerance (exceeds_tolerance says so).
+      if (exceeds_tolerance(residual, tolerance)) {
+        const Failure failure{batch, residual, tolerance};
+        worst =
+            worst.has_value() ? std::ranges::min(*worst, failure, {}, &Failure::batch) : failure;
       }
     }
     if (worst.has_value()) {
@@ -81,7 +85,9 @@ double replay_batch_sum(std::uint64_t key) {
     const double term = spec::sample_value(spec::sample_bits(key, sample));
     const double next = sum + term;
     // Neumaier: the rounding error of this addition, whichever operand is larger.
-    compensation += std::abs(sum) >= std::abs(term) ? (sum - next) + term : (term - next) + sum;
+    const auto [small, big] =
+        std::ranges::minmax(sum, term, {}, [](double value) { return std::abs(value); });
+    compensation += (big - next) + small;
     sum = next;
   }
   return sum + compensation;

@@ -357,6 +357,9 @@ TEST(PowerSourceTest, ADeniedProviderAndAnAbsentOneAdviseOnlyWhatCanWork) {
   EXPECT_TRUE(mentions(statuses[0].unavailable->remediation, "udev rule"));
   EXPECT_FALSE(mentions(statuses[0].unavailable->remediation, "CAP_PERFMON"));
   EXPECT_FALSE(mentions(statuses[0].unavailable->remediation, "perf: "));
+  EXPECT_EQ(statuses[0].unavailable->remediation,
+            powercap_remediation(Availability::kDenied, statuses[0].unavailable->path))
+      << "one provider with advice to give: its remedy, with no label";
 
   // No power PMU on the machine at all.
   Rig no_pmu{[](FakeSyscalls& syscalls) {
@@ -456,6 +459,28 @@ TEST(PowerSourceTest, APmuReadThatFailsIsClassifiedByWhatTheKernelSaid) {
   EXPECT_TRUE(same_reading(readings[0], Counter{1000000})) << "and is read again when it returns";
 }
 
+TEST(PowerSourceTest, ACounterTheKernelNumberedZeroIsStillACounterReadAndClosed) {
+  // A process started with its standard input closed is given descriptor 0.
+  FakeSyscalls syscalls;
+  syscalls.add_tree(kFixtures / "perf-two-packages", "/sys");
+  syscalls.number_perf_events_from(0);
+  syscalls.script_perf_reads(9, 2, {{platform::PerfCount{4294967296ULL, 1, 1}, 0}});
+  platform::FileSystem filesystem{syscalls};
+  {
+    PowerSource source{syscalls, filesystem};
+    const auto statuses = source.probe();
+    ASSERT_EQ(statuses.size(), 2U);
+    EXPECT_EQ(statuses[0].metric.provider, "perf:power");
+    EXPECT_FALSE(statuses[0].metric.modulus.has_value())
+        << "a perf counter has no range of its own";
+    EXPECT_EQ(syscalls.perf_fd_of(9, 2), 0);
+    const auto readings = sample_once(source);
+    ASSERT_EQ(readings.size(), 2U);
+    EXPECT_TRUE(same_reading(readings[0], Counter{1000000})) << "read through the perf counter";
+  }
+  EXPECT_TRUE(syscalls.all_descriptors_closed());
+}
+
 TEST(PowerSourceTest, EveryDescriptorIsClosedWithTheSourceAndAReprobeClosesWhatItReplaces) {
   FakeSyscalls syscalls;
   syscalls.add_tree(kFixtures / "perf-two-packages", "/sys");
@@ -547,6 +572,7 @@ TEST(PowerSourceTest, EachWayThePmuDescriptionCanBeWrongIsRefusedWithTheFileThat
   const std::vector<Case> cases = {
       {"type", "nine", "not a decimal count: 'nine'"},
       {"type", "4294967305", "not a PMU type number: 4294967305"},
+      {"type", "4294967295", ""},  // the largest type number there is, accepted
       {"events/energy-pkg", "config=0x2", "not an event=0x<hex> description: 'config=0x2'"},
       {"events/energy-pkg", "event=0x", "not an event=0x<hex> description: 'event=0x'"},
       {"events/energy-pkg", "event=0x2,umask=1",

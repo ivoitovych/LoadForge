@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <limits>
 #include <set>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include "oracle/verification/oracle/particles/particles_evidence.hpp"
@@ -52,6 +54,26 @@ TEST(ParticlesSampled, AreSortedDistinctPinnedAndAFunctionOfTheIndexAlone) {
   // show far fewer.
   EXPECT_GT(distinct_sets.size(), 1800U) << "units are spread over the particles";
   EXPECT_EQ(sampled_particles(~std::uint64_t{0}).size(), spec::kSampledParticles);
+}
+
+TEST(ParticlesSampled, AreTheParticlesTheRuleNamesForKnownIndices) {
+  // The sample is the two ends and fourteen more: 1 + (s + 293 i) mod 4094 for
+  // i = 0..13, with s = mix(index) mod 4094 and mix the splitmix64 finaliser.
+  // The three rows are that rule worked out apart from the code. A sample taken
+  // from some other number would still be sorted, distinct and the same on a
+  // re-run, so the tests above would pass it, and a reported failure would
+  // have been looked for among other particles than the rule says.
+  using Sample = std::array<std::uint32_t, spec::kSampledParticles>;
+  const std::vector<std::pair<std::uint64_t, Sample>> known = {
+      {0,
+       {0, 103, 396, 689, 982, 1275, 1568, 1861, 2154, 2447, 2740, 3033, 3326, 3619, 3904, 4095}},
+      {1,
+       {0, 278, 571, 864, 1157, 1450, 1743, 2028, 2321, 2614, 2907, 3200, 3493, 3786, 4079, 4095}},
+      {12345,
+       {0, 243, 536, 829, 1122, 1415, 1708, 2001, 2294, 2587, 2880, 3173, 3466, 3759, 4052, 4095}}};
+  for (const auto& [index, sample] : known) {
+    EXPECT_EQ(sampled_particles(index), sample) << "index " << index;
+  }
 }
 
 // The same force by an evaluation of the specification's model in long double,
@@ -134,6 +156,39 @@ TEST(ParticlesDirectForce, ThereIsAForceOnlyWithinTheCutoffAndItIsZeroAtAndBeyon
   const Force alone = direct_force(rig.positions, p);
   EXPECT_EQ(alone.candidates, 0U);
   EXPECT_EQ(alone.force[0], 0.0);
+}
+
+TEST(ParticlesDirectForce, ASecondParticleAtTheCandidateLimitExactlyIsNotACandidate) {
+  // A candidate is q < 4 (1 + 2^-40). dx = 2 + 2^-40 is exact, and its square
+  // rounds to 4 + 2^-38, which is that limit to the bit: not below it.
+  Rig rig(0);
+  const std::size_t p = rig.sampled[0];
+  const double x = rig.positions.at(3 * p);
+  const double dx = 2.0 + 0x1p-40;
+  ASSERT_EQ(dx * dx, spec::kCandidateLimit);
+  rig.set(rig.free_particles.at(0),
+          Point{x - dx, rig.positions.at(3 * p + 1), rig.positions.at(3 * p + 2)});
+  const Force at_limit = direct_force(rig.positions, p);
+  EXPECT_EQ(at_limit.candidates, 0U);
+  EXPECT_EQ(at_limit.force[0], 0.0);
+  rig.set(rig.free_particles.at(0), Point{x - std::nextafter(dx, 0.0), rig.positions.at(3 * p + 1),
+                                          rig.positions.at(3 * p + 2)});
+  EXPECT_EQ(direct_force(rig.positions, p).candidates, 1U) << "one step below the limit is";
+}
+
+TEST(ParticlesDirectForce, OnlyTheNParticlesTheSpanHoldsAreSummed) {
+  // The doubles after the span are a particle beside the one summed: it must
+  // not be met, since the specification sums j != p over the n particles.
+  Rig rig(0);
+  const std::size_t p = rig.sampled[3];
+  std::vector<double> buffer = rig.positions;
+  buffer.push_back(rig.positions.at(3 * p) + 0.5);
+  buffer.push_back(rig.positions.at(3 * p + 1));
+  buffer.push_back(rig.positions.at(3 * p + 2));
+  const Force force = direct_force(std::span<const double>(buffer).first(3 * spec::kParticles), p);
+  EXPECT_EQ(force.candidates, 0U);
+  EXPECT_EQ(force.force[0], 0.0);
+  EXPECT_EQ(force.abs_sum[0], 0.0);
 }
 
 TEST(ParticlesDirectForce, ThreeComponentsAreIndependentAndNewtonsThirdLawHoldsForAPair) {

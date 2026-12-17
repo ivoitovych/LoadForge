@@ -183,6 +183,19 @@ TEST(GoldenFile, EachKeyLineIsRefusedWithItsLineNumber) {
   }
 }
 
+TEST(GoldenFile, ABareKeyAtTheEndOfTheTextIsRefusedWhateverFollowsTheText) {
+  // The text is a view, and the parser takes only what it covers: the byte
+  // after the view here is the space that would make "workload compression"
+  // a line, and it is not part of the text.
+  const std::string_view whole = "loadforge-golden 1\nworkload compression\n";
+  const std::string_view cut = whole.substr(0, whole.find(' ', whole.find("workload")));
+  ASSERT_EQ(cut.substr(cut.size() - 8), "workload");
+  const auto parsed = parse_golden(cut);
+  ASSERT_FALSE(parsed.has_value());
+  EXPECT_EQ(parsed.error().line, 2U);
+  EXPECT_EQ(parsed.error().detail, "expected 'workload ...', found 'workload'");
+}
+
 TEST(GoldenFile, AFileThatEndsEarlyNamesWhatWasExpected) {
   const std::vector<std::pair<std::string_view, std::string_view>> cuts = {
       {"", "'loadforge-golden 1'"},

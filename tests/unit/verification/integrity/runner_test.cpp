@@ -323,6 +323,46 @@ TEST(RunnerWorkingSetTest, EverySlotIsLineAlignedAtEveryLineSize) {
   }
 }
 
+TEST(RunnerWorkingSetTest, SlotsSitOneStrideApartAndTheAlignedStartLosesNoSlack) {
+  // The oracle is shown each unit's input and output where the runner keeps
+  // them. The mapping is the kernel's, so it starts on a page and a line of
+  // any size up to a page: the first input is the start itself, not a line
+  // beyond it (the slack is only for a start that is not already on a line),
+  // and the slots are one stride apart, inputs and outputs alike.
+  constexpr std::uint32_t kLine = 64;
+  constexpr std::uint64_t kUnits = 4;
+  const auto workload = make_rotor();
+  const RotorOracle oracle;
+  ScriptedOracle watching(oracle);
+  std::vector<const std::byte*> inputs;
+  std::vector<const std::byte*> outputs;
+  for (std::uint64_t index = 0; index < kUnits; ++index) {
+    watching.answers[index] = [&](const verification::UnitEvidence& evidence) {
+      inputs.push_back(evidence.input.data());
+      outputs.push_back(evidence.output.data());
+      return verification::Verdict{verification::Agreement{1}};
+    };
+  }
+  SerialExecutor executor;
+  platform::RealSyscalls syscalls;
+  verification::RunnerSetup setup = setup_for(*workload, watching, executor, syscalls);
+  setup.line_bytes = kLine;
+  const auto runner = make_runner(setup);
+  ASSERT_NE(runner, nullptr);
+  ASSERT_EQ(slice(*runner, kUnits).tally.units_computed, kUnits);
+  ASSERT_EQ(inputs.size(), kUnits);
+  ASSERT_EQ(outputs.size(), kUnits);
+  const auto up_to_a_line = [](std::uint64_t bytes) { return (bytes + kLine - 1) / kLine * kLine; };
+  const std::uint64_t input_stride = up_to_a_line(workload->plan().input_bytes);
+  const std::uint64_t output_stride = up_to_a_line(workload->plan().output_bytes);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(inputs[0]) % 4096, 0U)
+      << "a page-aligned mapping is already line-aligned";
+  for (std::size_t unit = 1; unit < kUnits; ++unit) {
+    EXPECT_EQ(static_cast<std::uint64_t>(inputs[unit] - inputs[unit - 1]), input_stride) << unit;
+    EXPECT_EQ(static_cast<std::uint64_t>(outputs[unit] - outputs[unit - 1]), output_stride) << unit;
+  }
+}
+
 TEST(RunnerWorkingSetTest, SlotsAreLineAlignedInMemoryThatIsNotPageAligned) {
   // The fake's memory is the heap's, aligned to 16 at best: the runner must
   // find the line inside its slack rather than assume the mapping is on one.

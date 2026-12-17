@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -52,8 +53,8 @@ std::array<Origin, spec::kRegions> window_origins(std::uint64_t index) noexcept 
 }
 
 Window expected_window(std::span<const std::byte> input, Origin origin) noexcept {
-  const std::size_t first_row = origin.row >= spec::kSteps ? origin.row - spec::kSteps : 0;
-  const std::size_t first_column = origin.column >= spec::kSteps ? origin.column - spec::kSteps : 0;
+  const std::size_t first_row = std::max(origin.row, spec::kSteps) - spec::kSteps;
+  const std::size_t first_column = std::max(origin.column, spec::kSteps) - spec::kSteps;
   const std::size_t end_row = std::min(origin.row + spec::kRegionEdge + spec::kSteps, spec::kEdge);
   const std::size_t end_column =
       std::min(origin.column + spec::kRegionEdge + spec::kSteps, spec::kEdge);
@@ -68,15 +69,15 @@ Window expected_window(std::span<const std::byte> input, Origin origin) noexcept
   std::array<double, kBuffer> second{};
   std::span<double> current(first);
   std::span<double> next(second);
-  for (std::size_t r = 0; r < rows; ++r) {
-    for (std::size_t c = 0; c < columns; ++c) {
+  for (const std::size_t r : std::views::iota(std::size_t{0}, rows)) {
+    for (const std::size_t c : std::views::iota(std::size_t{0}, columns)) {
       current[(r + 1) * kStride + c + 1] =
           load_double(input, (first_row + r) * spec::kEdge + first_column + c);
     }
   }
   for (std::size_t step = 0; step < spec::kSteps; ++step) {
-    for (std::size_t r = 0; r < rows; ++r) {
-      for (std::size_t c = 0; c < columns; ++c) {
+    for (const std::size_t r : std::views::iota(std::size_t{0}, rows)) {
+      for (const std::size_t c : std::views::iota(std::size_t{0}, columns)) {
         const std::size_t at = (r + 1) * kStride + c + 1;
         if (spec::is_ring(first_row + r, first_column + c)) {
           next[at] = current[at];
@@ -143,7 +144,7 @@ Verdict StencilOracle::check(const UnitEvidence& evidence) const {
         const std::size_t element = (origin.row + r) * spec::kEdge + origin.column + c;
         const double actual = load_double(evidence.output, element);
         const double residual = std::fabs(actual - expected[r * spec::kRegionEdge + c]);
-        if (!(residual <= limit)) {
+        if (exceeds_tolerance(residual, limit)) {
           return BoundedMismatch{"stencil-cell", residual, limit, std::nullopt, element, compared};
         }
       }

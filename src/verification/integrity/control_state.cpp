@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,7 +32,7 @@ std::span<volatile std::byte, kCopyBytes> view(const platform::Mapping& mapping)
 Bytes encode(const ControlWords& words) noexcept {
   Bytes bytes{};
   for (std::size_t index = 0; index < kControlWords; ++index) {
-    for (std::size_t byte = 0; byte < 8; ++byte) {
+    for (const std::size_t byte : std::views::iota(std::size_t{0}, std::size_t{8})) {
       bytes.at(index * 8 + byte) = static_cast<std::byte>(words.at(index) >> (8 * byte));
     }
   }
@@ -162,7 +163,10 @@ core::Result<ControlWords, VoteFailure> ControlState::read() {
   // A value held by two verified copies. With three copies, if any two
   // verified ones agree, copy 0 or copy 1 is one of them.
   std::optional<ControlWords> decided;
-  for (std::size_t candidate = 0; candidate < 2 && !decided.has_value(); ++candidate) {
+  for (const std::size_t candidate : std::views::iota(std::size_t{0}, std::size_t{2})) {
+    if (decided.has_value()) {
+      continue;
+    }
     if (!decoded.at(candidate).verified) {
       continue;
     }

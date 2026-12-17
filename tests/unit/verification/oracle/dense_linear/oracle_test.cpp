@@ -205,6 +205,7 @@ TEST(DenseLinearOracleVerdict, NotCheckedNamesTheInputEntryAndItsValue) {
       {true, 3, 4, 1.0, "input A[3][4] is 1, outside [-1, 1): the tolerance cannot be derived"},
       {false, 255, 0, 1.5,
        "input B[255][0] is 1.5, outside [-1, 1): the tolerance cannot be derived"},
+      {false, 0, 0, 1.5, "input B[0][0] is 1.5, outside [-1, 1): the tolerance cannot be derived"},
       {true, 0, 0, below,
        "input A[0][0] is -1.0000000000000002, outside [-1, 1): the tolerance cannot be derived"},
       {false, 7, 9, std::numeric_limits<double>::quiet_NaN(),

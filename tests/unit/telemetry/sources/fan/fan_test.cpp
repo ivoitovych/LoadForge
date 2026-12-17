@@ -145,7 +145,10 @@ TEST_F(FanTest, InputsAreFoundUpTo255AndGapsAreNotFindings) {
   add_chip(fs, 0, "nct6775");
   add_fan(fs, 0, 255, "900");
   add_fan(fs, 0, 256, "900");
-  EXPECT_EQ(source.probe().size(), 1U);
+  const std::vector<MetricStatus> statuses = source.probe();
+  ASSERT_EQ(statuses.size(), 1U);
+  EXPECT_FALSE(statuses[0].unavailable.has_value()) << "fan255 is read, not a finding of none";
+  EXPECT_EQ(statuses[0].metric.scope_index, 255U);
 }
 
 TEST_F(FanTest, AChipWithNoFanContributesNothingAndAChipWithNoNameIsNotThere) {
