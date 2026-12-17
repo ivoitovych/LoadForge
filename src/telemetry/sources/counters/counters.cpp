@@ -193,7 +193,6 @@ std::vector<MetricStatus> CountersSource::probe() {
   }
 
   std::vector<MetricStatus> statuses;
-  statuses.reserve(kEvents.size() + 1);
   Unavailable first_hardware_failure;  // for the share, should no hardware event be held
   const pid_t pid = syscalls_->process_id();
   for (const EventSpec& event : kEvents) {

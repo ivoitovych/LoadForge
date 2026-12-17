@@ -140,6 +140,23 @@ TEST_P(FftOracleTolerance, ABinOffByMoreThanTheToleranceIsCaughtAndLessIsHeld) {
   }
 }
 
+TEST_P(FftOracleTolerance, ABinOffByExactlyTheToleranceIsHeld) {
+  // The exact imaginary part is zero, so an imaginary part of exactly the
+  // limit is a residual of exactly the limit: within it, not past it.
+  const std::uint32_t radix = GetParam();
+  const auto oracle = make_oracle(radix);
+  const double limit = expected_bin_tolerance(radix);
+  const std::vector<double> x = impulse_input();
+  const auto bins = sampled_bins(11);
+  for (const std::size_t which : {std::size_t{0}, spec::kSampledBins - 1}) {
+    std::vector<double> spectrum = impulse_spectrum();
+    spectrum[2 * bins[which] + 1] = limit;
+    const Verdict verdict = check_unit(*oracle, evidence::unit_of(11, x, spectrum));
+    ASSERT_TRUE(std::holds_alternative<Agreement>(verdict)) << "bin " << bins[which];
+    EXPECT_EQ(std::get<Agreement>(verdict).blocks_compared, spec::kChecks);
+  }
+}
+
 // The sum of squares of a spectrum that is (1, 0) everywhere but one bin, whose
 // real part is 1 + delta, and the residual the Parseval check measures.
 double parseval_residual(std::size_t bin, double delta) {

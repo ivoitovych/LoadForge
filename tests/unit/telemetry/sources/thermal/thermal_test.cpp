@@ -527,6 +527,22 @@ TEST(ThermalRemedyTest, EachStateHasItsOwnWordsAndPresentHasNone) {
   EXPECT_TRUE(Remedies().for_availability(Availability::kDenied).empty());
 }
 
+TEST(ThermalChannelTest, AReadingIsTheRawValueTimesTheMultiplierOverTheDivisor) {
+  MemFs fs;
+  fs.set("/sys/x", "7\n");
+  platform::FileSystem files{fs};
+  GaugeSpec spec;
+  spec.path = "/sys/x";
+  spec.minimum = 0;
+  spec.maximum = 100;
+  spec.multiplier = 1000.0;
+  spec.divisor = 8.0;
+  Channel channel{files, spec};
+  ASSERT_FALSE(channel.probe().unavailable.has_value());
+  EXPECT_DOUBLE_EQ(gauge_of(channel.read()), 875.0)
+      << "7 * 1000 / 8; with the factor divided instead it would be 0.000875";
+}
+
 TEST(ThermalRemedyTest, AnUnavailableCarriesTheFailureAndTheRemedyForItsKind) {
   const Remedies remedies("a", "v", "d", "m", "u");
   const Unavailable made = make_unavailable(

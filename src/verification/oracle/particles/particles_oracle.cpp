@@ -82,19 +82,20 @@ Force direct_force(std::span<const double> positions, std::size_t particle) noex
     if (q < spec::kCandidateLimit) {
       ++result.candidates;
     }
-    const double t = 1.0 - q * 0.25;
-    if (t > 0.0) {
-      const double w = t * t;
-      const double tx = w * dx;
-      const double ty = w * dy;
-      const double tz = w * dz;
-      fx += tx;
-      fy += ty;
-      fz += tz;
-      sx += std::fabs(tx);
-      sy += std::fabs(ty);
-      sz += std::fabs(tz);
-    }
+    // No force at or beyond the cutoff: t is clamped to 0 there, so w is 0 and
+    // the terms are +-0, which change neither sum. (The positions are finite,
+    // so dx, dy and dz are, and 0 * dx is a zero and not a NaN.)
+    const double t = std::max(1.0 - q * 0.25, 0.0);
+    const double w = t * t;
+    const double tx = w * dx;
+    const double ty = w * dy;
+    const double tz = w * dz;
+    fx += tx;
+    fy += ty;
+    fz += tz;
+    sx += std::fabs(tx);
+    sy += std::fabs(ty);
+    sz += std::fabs(tz);
   }
   result.force = {fx, fy, fz};
   result.abs_sum = {sx, sy, sz};
@@ -141,7 +142,7 @@ Verdict ParticlesOracle::check(const UnitEvidence& evidence) const {
       const double residual =
           std::fabs(load_double(evidence.output, element) - expected.force.at(component));
       const double limit = tolerance_for(expected.candidates, expected.abs_sum.at(component));
-      if (!(residual <= limit)) {
+      if (exceeds_tolerance(residual, limit)) {
         return BoundedMismatch{"force-component", residual, limit, std::nullopt, element, compared};
       }
     }
