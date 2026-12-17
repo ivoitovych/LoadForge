@@ -1,0 +1,8 @@
+# The linter versions the project's checks were written against (docs/journal/39-linter-pins.md).
+# One line: tool  upstream-version. tools/check-linter-versions.sh compares them with what is
+# installed and fails when they differ. To bump one, change its line in a reviewed change, together
+# with whatever the new version reports.
+shellcheck 0.9.0
+clang-format-18 18.1.3
+clang-tidy-18 18.1.3
+ruff 0.15.8
