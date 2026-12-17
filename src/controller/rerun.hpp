@@ -34,6 +34,7 @@
 #include <sys/types.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -58,10 +59,17 @@ class ChildAwareRerunner : public verification::Rerunner {
   [[nodiscard]] virtual std::optional<int> child_exit_code() const noexcept = 0;
 };
 
+/// Whether the end of the work was asked for, and by which signal: the first
+/// one received. Looked at between the re-runs and while one is waited for.
+using StopAsked = std::function<std::optional<int>()>;
+
 struct RerunOptions {
   /// How long one re-run may take before it is ended. A unit is milliseconds
   /// of work; a re-run that takes this long is not running it.
   std::int64_t timeout_ns = 60'000'000'000;
+  /// Empty: nothing can ask. When it answers a signal the re-run under way is
+  /// ended and no other is started; each answers kNotPerformed.
+  StopAsked stop_asked = nullptr;
 };
 
 class RealRerunner final : public ChildAwareRerunner {
@@ -74,6 +82,8 @@ class RealRerunner final : public ChildAwareRerunner {
   [[nodiscard]] std::optional<int> child_exit_code() const noexcept override;
 
  private:
+  [[nodiscard]] bool stop_asked() const;
+
   platform::Syscalls* syscalls_;
   std::string executable_;
   RerunOptions options_;

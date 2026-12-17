@@ -62,6 +62,10 @@ std::string describe_stop_signal(const RunReport& report) {
   return text;
 }
 
+int signal_asked(const RunReport& report) noexcept {
+  return report.stop_signal.value_or(report.late_signal.value_or(0));
+}
+
 std::size_t clean_count(const RunReport& report) noexcept {
   std::size_t clean = 0;
   for (const WorkerReport& worker : report.workers) {

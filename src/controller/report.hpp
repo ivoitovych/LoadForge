@@ -238,6 +238,11 @@ struct RunReport {
   std::optional<std::int64_t> stop_signal_at_ns{};
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::optional<std::int64_t> deadline_at_ns{};
+  /// A signal that came after the run was over: in its last moment, or while the
+  /// findings were being repeated. The run was not stopped by it (stop_signal is
+  /// unset), the re-runs were, and the process exits as the signal asks.
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::optional<int> late_signal{};
   /// A second signal came while the workers were being stopped, and they were
   /// killed at once instead of being given their grace.
   bool stop_forced = false;
@@ -251,6 +256,10 @@ struct RunReport {
 /// when a later signal killed the workers, "stopped by SIGINT; a later signal
 /// killed the workers at once". Empty when none did.
 [[nodiscard]] std::string describe_stop_signal(const RunReport& report);
+
+/// The signal that asked for the end, whether it came during the run or after
+/// it: 0 when none did.
+[[nodiscard]] int signal_asked(const RunReport& report) noexcept;
 
 [[nodiscard]] std::size_t clean_count(const RunReport& report) noexcept;
 [[nodiscard]] bool all_clean(const RunReport& report) noexcept;

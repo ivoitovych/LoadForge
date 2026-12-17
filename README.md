@@ -236,8 +236,9 @@ checks it cut short (6), because it is why they happened. 130 and 143 sit below 
 write, which a user who pressed Ctrl-C cannot know from the signal alone, and above 3 and 6,
 which the stop explains (a worker that had to be killed, checks cut short). A ceiling that
 cannot be read when the run starts is not 7: nothing started, and that is a refusal (1).
-A signal during the setup before the workers start, and one after the run has been reported,
-has its default action, as it always had. A run the ceiling or a signal ended does not
+A signal during the setup before the workers start, and one while the result is written,
+has its default action, as it always had; one while the wrong results are being repeated ends the re-runs, marks the
+rest not performed and still writes the result. A run the ceiling or a signal ended does not
 re-run its wrong results in fresh processes (`docs/safety.md` §2): they keep their exit code, 5,
 and say that the isolation was not performed. `explore` uses 0, 1, 2, 3, 5, 6, 130 and 143 for the same things: 3 is a trial
 that could not be run, one the ceiling ended included (unless that trial had already found a

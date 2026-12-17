@@ -11,11 +11,14 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
+#include <string>
 
 #include "config/config.hpp"
 #include "controller/isolate.hpp"
 #include "controller/report.hpp"
 #include "controller/results/result.hpp"
+#include "telemetry/timeline.hpp"
 #include "topology/snapshot.hpp"
 #include "verification/isolation.hpp"
 
@@ -104,6 +107,25 @@ inline constexpr int kExitSignalBase = 128;
 
 [[nodiscard]] int exit_code_for(const controller::RunReport& report, const config::Config& config);
 
+/// What can hold the steps after the run back.
+///
+///   stop_asked   whether a signal asked for the end, looked at once before the
+///                findings are repeated and then between the re-runs; empty when
+///                nothing is catching signals.
+///   held_off     why no re-run may start although the run was not cut short: the
+///                machine was at its ceiling at the end of it. Empty when it was not.
+struct IsolationGuards {
+  controller::StopAsked stop_asked;
+  std::optional<std::string> held_off;
+};
+
+/// The reason the re-runs must not start when the run's last temperature reading was at or
+/// above the ceiling of `config`; nothing when no ceiling is set, no round was taken, or
+/// every reading was below it.
+[[nodiscard]] std::optional<std::string> hot_at_the_end(const telemetry::TimelineView& timeline,
+                                                        const config::Config& config,
+                                                        const controller::RunReport& report);
+
 /// What follows a run whose workers are gone, and then `conclude`, whose value
 /// is the exit code. When any wrong result was found, repeats up to `limit` of
 /// each worker's in processes of their own, writes what that shows into the
@@ -117,7 +139,8 @@ inline constexpr int kExitSignalBase = 128;
                                   verification::Isolator& isolator,
                                   controller::ChildAwareRerunner& rerunner, std::size_t limit,
                                   controller::Reporter& reporter,
-                                  const std::function<int()>& conclude);
+                                  const std::function<int()>& conclude,
+                                  const IsolationGuards& guards = {});
 
 /// What follows a run whose workers are gone, and the process's exit code.
 /// When any wrong result was found, repeats up to `limit` of each worker's in

@@ -56,6 +56,10 @@ RealRerunner::RealRerunner(platform::Syscalls& syscalls, std::string executable,
                            RerunOptions options)
     : syscalls_(&syscalls), executable_(std::move(executable)), options_(options) {}
 
+bool RealRerunner::stop_asked() const {
+  return options_.stop_asked && options_.stop_asked().has_value();
+}
+
 void RealRerunner::use(const WorkerWork& work) { work_ = work; }
 
 std::optional<int> RealRerunner::child_exit_code() const noexcept { return child_exit_; }
@@ -63,7 +67,7 @@ std::optional<int> RealRerunner::child_exit_code() const noexcept { return child
 verification::RerunOutcome RealRerunner::rerun(const verification::WrongResult& finding,
                                                const verification::RerunRequest& request) {
   using verification::RerunOutcome;
-  if (child_exit_.has_value() || !work_.has_value() || request.threads == 0) {
+  if (child_exit_.has_value() || !work_.has_value() || request.threads == 0 || stop_asked()) {
     return RerunOutcome::kNotPerformed;
   }
   const verification::Provenance& where = where_of(finding);
@@ -119,6 +123,9 @@ verification::RerunOutcome RealRerunner::rerun(const verification::WrongResult& 
   const std::int64_t polls = options_.timeout_ns / (kPollMs * kNanosecondsPerMillisecond);
   bool ended = false;
   for (std::int64_t attempt = 0; attempt < polls && !ended; ++attempt) {
+    if (stop_asked()) {
+      break;  // Ended below, as one that ran out of time is.
+    }
     auto ready = syscalls_->poll_readable({pipe.value().read_fd}, kPollMs);
     if (!ready.has_value()) {
       break;

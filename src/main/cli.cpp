@@ -848,7 +848,7 @@ int conclude_run(const Ending& ending, std::ostream& out, std::ostream& err) {
   out << summary_text(result.value(), report, *ending.timeline, summarizer, reading.gaps, costs);
   const int code = exit_code_for(result.value().verdict, controller::all_clean(report),
                                  has_verified_worker(report), report.temperature_stop.has_value(),
-                                 report.stop_signal.value_or(0));
+                                 controller::signal_asked(report));
   if (stress_options.formats.empty()) {
     return code;
   }
@@ -1042,9 +1042,9 @@ int run_stress(platform::Syscalls& syscalls, const config::Config& config,
   out.flush();
   err.flush();
   auto ran = supervisor.run(config, options);
-  // The run is over: a signal from here on has its default action again, which
-  // is what ends the re-runs and the writing of the results, as it always did.
-  stop.release();
+  // The run is over, and the signals stay caught until its re-runs are: one that comes
+  // while they are under way stops them (journal 43). The first to be seen releases them,
+  // so that a second has its default action and ends the process.
   if (!ran.has_value()) {
     // No terminator: the controller failed, which is not an end the journal may
     // call clean. The next start replays this journal as ended abnormally and
@@ -1063,11 +1063,26 @@ int run_stress(platform::Syscalls& syscalls, const config::Config& config,
   // put the result together, say it, and write it (M3). A re-run that could
   // not exec is this process, and ends it.
   verification::isolation::LadderIsolator isolator;
-  controller::RealRerunner rerunner(syscalls, executable, controller::RerunOptions{});
+  // The signals the run handled are its own; only a later one stops the re-runs.
+  const std::size_t handled_in_run = stop.received().size();
+  const controller::StopAsked stop_asked = [&stop, handled_in_run] {
+    return stop.first_after_the_run(handled_in_run);
+  };
+  controller::RerunOptions rerun_options;
+  rerun_options.stop_asked = stop_asked;
+  controller::RealRerunner rerunner(syscalls, executable, rerun_options);
   const Ending ending{&config, &report, &machine, &stress_options, rig.get(), &timeline, &sink};
-  const auto conclude = [&ending, &out, &err] { return conclude_run(ending, out, err); };
+  // The writing of the results is not interrupted: it takes milliseconds and its file is
+  // never half written, so the default action has it again from here, as it always did.
+  const auto conclude = [&ending, &out, &err, &stop] {
+    stop.release();
+    return conclude_run(ending, out, err);
+  };
+  IsolationGuards guards;
+  guards.stop_asked = stop_asked;
+  guards.held_off = hot_at_the_end(timeline, config, report);
   return after_isolation(report, &snapshot, isolator, rerunner, stress_options.isolation_limit,
-                         reporter, conclude);
+                         reporter, conclude, guards);
 }
 
 // The two streams are the command's standard output and error, in the order every command

@@ -171,12 +171,16 @@ stays in the report and the result files, the exit code stays 5, and the console
 `not isolated: not performed: the run was ended by the temperature ceiling, and a re-run would
 start load the ceiling does not watch` (or `the run was stopped by SIGINT, and a re-run would
 start load nobody asked for`). Repeat the run once the machine is cool.
-The re-runs after a run that ended in the ordinary way are **not under the ceiling either**:
+The re-runs after a run that ended in the ordinary way are **not under the ceiling's watch**:
 each is one unit of one workload in one process at a time, limited to 60 s, three rungs for each
-wrong result and 16 results for each worker at most, started after a run that was held under
-the ceiling to its last round. Nothing reads a temperature between them. A machine that is hot
-at the end of a run is therefore not protected during the isolation; cool it first if that
-matters (`docs/journal/37-ceiling-review-fixes.md` has the options for guarding them).
+wrong result and 16 results for each worker at most. Nothing reads a temperature between them.
+What protects them is one check before the first: when the run's last temperature reading was at
+or above the ceiling, no re-run starts, and each wrong result says `not isolated: not performed:
+the last temperature reading of the run, <sensor> read <x> C, at or above the ceiling of <n> C,
+leaves no room for load the ceiling does not watch`. A machine that is just below the ceiling at
+the end of a run is not protected during the isolation, which is short in the ordinary case (a
+unit is milliseconds); a signal ends it (below), and `docs/journal/43-stop-during-isolation.md`
+has the options for watching the re-runs and why this change takes the check and not the watch.
 
 `explore` honours `--max-temperature` in every trial. With no sensor it is refused before the
 first trial (exit 1). A trial in which a sensor reaches the ceiling is stopped as above and
@@ -269,10 +273,19 @@ before it, with no worst case; a trial that fails of something else while a sign
 that failure (exit 3) and the search says the signal was pending too; its exit code is the same 130 or 143 (below a finding, 5, and above
 a trial that did not finish, 6).
 
+A signal that comes after the run, while the wrong results are being repeated in processes of their own, is caught
+too: the re-run under way is killed, no other is started, each wrong result still waiting says `not isolated: not
+performed: the re-runs were interrupted by SIGINT`, the result is written and the process exits 130 or 143 (5 when a
+wrong result was found: the finding outranks the signal). The `run:` line of the console and `ended_by.words` of the
+result say it after the run's own end (`; then the re-runs were interrupted by SIGINT`). The first such signal
+gives the signals back their default action, so a second ends the controller at once; the re-runs die with it
+(each is started with the parent-death signal the workers use). A signal in the last moment of the run, after the
+controller's last look, is taken up the same way and is no longer lost.
+
 What is not caught: a signal before the workers are about to start (while the machine is being
-read and the telemetry probed) and one after the run has been reported (the isolation re-runs, the
-writing of the results) has the default action and ends the controller at once, with status 130 or 143, as
-it always did. `SIGKILL` cannot be caught and still leaves a journal that reads as ended
+read and the telemetry probed) and one while the result is written has the default action and ends the controller
+at once, with status 130 or 143, as it always did (the writing takes milliseconds and the file is renamed into
+place, never half written). `SIGKILL` cannot be caught and still leaves a journal that reads as ended
 abnormally; the workers go with it (above).
 
 ### Memory

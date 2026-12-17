@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <optional>
 #include <vector>
 
@@ -140,6 +141,34 @@ TEST(IsolateFindings, WithoutATopologyTheOtherCoresCannotBeNamed) {
   EXPECT_EQ(isolate_findings(report, nullptr, isolator, rerunner, 10).isolated, 0U);
   EXPECT_EQ(report.workers[0].findings[0].not_isolated,
             "no topology snapshot to name another core from");
+}
+
+TEST(IsolateFindings, ASignalStopsTheLadderAndEveryFindingStillWaitingSaysSo) {
+  const MachineTree tree(MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  RecordingRerunner rerunner;
+  RunReport report;
+  report.workers.push_back(
+      worker_with({finding_of(wrong_on(0)), finding_of(wrong_on(0)), finding_of(wrong_on(0))}));
+  report.workers.push_back(worker_with({finding_of(wrong_on(1))}));
+  int asked = 0;
+  const StopAsked stop_asked = [&asked]() -> std::optional<int> {
+    return ++asked > 1 ? std::optional<int>{SIGINT} : std::nullopt;
+  };
+  const IsolationSummary summary =
+      isolate_findings(report, &machine, isolator, rerunner, 10, stop_asked);
+  EXPECT_EQ(summary.isolated, 1U) << "the first finding was isolated before the signal";
+  EXPECT_TRUE(report.workers[0].findings[0].isolation.has_value());
+  EXPECT_EQ(report.late_signal, std::optional<int>{SIGINT});
+  for (const std::size_t index : {1U, 2U}) {
+    EXPECT_FALSE(report.workers[0].findings[index].isolation.has_value());
+    EXPECT_EQ(report.workers[0].findings[index].not_isolated,
+              "not performed: the re-runs were interrupted by SIGINT");
+  }
+  EXPECT_EQ(report.workers[1].findings[0].not_isolated,
+            "not performed: the re-runs were interrupted by SIGINT");
+  EXPECT_EQ(asked, 2) << "the answer is kept once it is a signal";
 }
 
 TEST(IsolateFindings, TheLimitIsPerWorkerSoOneFaultyCoreDoesNotStarveTheOthers) {

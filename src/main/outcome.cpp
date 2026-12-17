@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -114,6 +115,10 @@ results::EndedBy ended_by_of(const controller::RunReport& report) {
     ended.at_ns = report.elapsed_ns;
     ended.words = "every worker had left, " + seconds_into_the_run(report.elapsed_ns);
   }
+  if (report.late_signal.has_value()) {
+    later += "; then the re-runs were interrupted by ";
+    later += controller::signal_name(*report.late_signal);
+  }
   ended.words += later;
   return ended;
 }
@@ -203,11 +208,21 @@ int exit_code_for(const controller::RunReport& report, const config::Config& con
     verdict = to_run_result(report, config).verdict;
   }
   return exit_code_for(verdict, controller::all_clean(report), verified,
-                       report.temperature_stop.has_value(), report.stop_signal.value_or(0));
+                       report.temperature_stop.has_value(), controller::signal_asked(report));
 }
 
 bool ended_early(const controller::RunReport& report) noexcept {
   return report.temperature_stop.has_value() || report.stop_signal.has_value();
+}
+
+void mark_not_isolated(controller::RunReport& report, const std::string& reason) {
+  for (controller::WorkerReport& worker : report.workers) {
+    for (controller::FindingReport& finding : worker.findings) {
+      if (verification::is_wrong_result(finding.record)) {
+        finding.not_isolated = reason;
+      }
+    }
+  }
 }
 
 void skip_isolation(controller::RunReport& report) {
@@ -222,20 +237,44 @@ void skip_isolation(controller::RunReport& report) {
     reason += how;
     reason += ", and a re-run would start load nobody asked for";
   }
-  for (controller::WorkerReport& worker : report.workers) {
-    for (controller::FindingReport& finding : worker.findings) {
-      if (verification::is_wrong_result(finding.record)) {
-        finding.not_isolated = reason;
-      }
-    }
+  mark_not_isolated(report, reason);
+}
+
+std::optional<std::string> hot_at_the_end(const telemetry::TimelineView& timeline,
+                                          const config::Config& config,
+                                          const controller::RunReport& report) {
+  if (!config.limits.max_temperature_c.has_value() || report.sampling.rounds == 0) {
+    return std::nullopt;
   }
+  // The watch reads the round it is given as its baseline: the run's last one, taken
+  // after the workers were gone, is the latest look at the machine there is.
+  // No allowance for sensors that cannot be read: a reading that is not there is not a hot one.
+  const controller::TemperatureWatch watch(timeline, *config.limits.max_temperature_c,
+                                           std::numeric_limits<std::int64_t>::max(),
+                                           report.sampling.last_round_ns);
+  if (!watch.hot_at_start().has_value() ||
+      watch.hot_at_start()->cause != controller::StopCause::kReached) {
+    return std::nullopt;
+  }
+  std::string text = "the last temperature reading of the run, ";
+  text += controller::describe_reading(*watch.hot_at_start());
+  text += ", leaves no room for load the ceiling does not watch";
+  return text;
 }
 
 int after_isolation(controller::RunReport& report, const topology::Snapshot* machine,
                     verification::Isolator& isolator, controller::ChildAwareRerunner& rerunner,
                     std::size_t limit, controller::Reporter& reporter,
-                    const std::function<int()>& conclude) {
-  if (controller::wrong_result_count(report) != 0 && ended_early(report)) {
+                    const std::function<int()>& conclude, const IsolationGuards& guards) {
+  if (guards.stop_asked) {
+    // A signal that came in the last moment of the run, after its last look.
+    report.late_signal = guards.stop_asked();
+  }
+  if (controller::wrong_result_count(report) != 0 && guards.held_off.has_value() &&
+      !ended_early(report)) {
+    mark_not_isolated(report, "not performed: " + *guards.held_off);
+    reporter.isolation_finished(report);
+  } else if (controller::wrong_result_count(report) != 0 && ended_early(report)) {
     // The re-runs start fresh load, in processes the controller's watch of the
     // temperature and its handling of a signal do not reach: after a run the
     // ceiling ended, or that an operator asked to stop, that is load nobody
@@ -244,7 +283,7 @@ int after_isolation(controller::RunReport& report, const topology::Snapshot* mac
     reporter.isolation_finished(report);
   } else if (controller::wrong_result_count(report) != 0) {
     const controller::IsolationSummary isolated =
-        controller::isolate_findings(report, machine, isolator, rerunner, limit);
+        controller::isolate_findings(report, machine, isolator, rerunner, limit, guards.stop_asked);
     if (isolated.child_exit_code.has_value()) {
       return *isolated.child_exit_code;
     }

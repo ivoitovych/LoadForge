@@ -243,6 +243,53 @@ TEST(RealRerunner, ARunThatNeverEndsIsKilledAndNotPerformed) {
   EXPECT_EQ(rig.syscalls.signals_sent()[0], (std::pair<pid_t, int>{kChild, SIGKILL}));
 }
 
+TEST(RealRerunner, ASignalThatCameBeforeAReRunStartsNothing) {
+  FakeSyscalls syscalls;
+  syscalls.number_pipes_from(kReadFd);
+  RerunOptions options;
+  options.stop_asked = [] { return std::optional<int>{SIGINT}; };
+  RealRerunner rerunner(syscalls, "/opt/loadforge", options);
+  rerunner.use(a_work());
+  EXPECT_EQ(rerunner.rerun(a_finding(), a_request()), RerunOutcome::kNotPerformed);
+  EXPECT_EQ(syscalls.poll_count(), 0);
+  EXPECT_TRUE(syscalls.signals_sent().empty()) << "no child was started, so none is killed";
+}
+
+TEST(RealRerunner, ASignalDuringAReRunEndsThatChildAndIsNotPerformed) {
+  FakeSyscalls syscalls;
+  syscalls.number_pipes_from(kReadFd);
+  syscalls.script_forks({{kChild, 0}});
+  syscalls.set_parent_pid(FakeSyscalls::kFakePid);
+  int looks = 0;
+  RerunOptions options;
+  options.stop_asked = [&looks]() -> std::optional<int> {
+    // Not at the start, then not at the first look, then the signal.
+    return ++looks > 2 ? std::optional<int>{SIGTERM} : std::nullopt;
+  };
+  RealRerunner rerunner(syscalls, "/opt/loadforge", options);
+  rerunner.use(a_work());
+  syscalls.script_readiness(kReadFd, platform::Readiness{});  // Still going.
+  syscalls.script_waits({{platform::Reaped{kChild, SIGKILL}, 0}});
+  EXPECT_EQ(rerunner.rerun(a_finding(), a_request()), RerunOutcome::kNotPerformed);
+  EXPECT_EQ(syscalls.poll_count(), 1) << "one look, and the signal before the second";
+  ASSERT_EQ(syscalls.signals_sent().size(), 1U);
+  EXPECT_EQ(syscalls.signals_sent()[0], (std::pair<pid_t, int>{kChild, SIGKILL}));
+}
+
+TEST(RealRerunner, AStopCheckThatAnswersNothingChangesNothing) {
+  FakeSyscalls syscalls;
+  syscalls.number_pipes_from(kReadFd);
+  syscalls.script_forks({{kChild, 0}});
+  syscalls.set_parent_pid(FakeSyscalls::kFakePid);
+  RerunOptions options;
+  options.stop_asked = [] { return std::optional<int>{}; };
+  RealRerunner rerunner(syscalls, "/opt/loadforge", options);
+  rerunner.use(a_work());
+  syscalls.script_waits(
+      {{platform::Reaped{kChild, static_cast<int>(worker::RerunExit::kClean) << 8}, 0}});
+  EXPECT_EQ(rerunner.rerun(a_finding(), a_request()), RerunOutcome::kClean);
+}
+
 TEST(RealRerunner, EveryWayTheKernelSaysThePipeIsDoneIsTheRunEnding) {
   const std::vector<platform::Readiness> endings = {
       platform::Readiness{false, true, false, false},   // Hung up: the usual.

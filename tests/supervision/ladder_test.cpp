@@ -11,8 +11,12 @@
 
 #include <gtest/gtest.h>
 #include <sched.h>
+#include <sys/wait.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <sstream>
@@ -56,7 +60,8 @@ struct Scenario {
 /// fault the environment names, then isolated.
 std::optional<Scenario> run_scenario(const std::string& fault, std::uint32_t threads,
                                      std::size_t cpu_count,
-                                     const std::string& workload = "compression") {
+                                     const std::string& workload = "compression",
+                                     const StopAsked& stop_asked = {}) {
   platform::RealSyscalls syscalls;
   platform::Affinity affinity(syscalls);
   auto permitted = affinity.permitted();
@@ -110,8 +115,11 @@ std::optional<Scenario> run_scenario(const std::string& fault, std::uint32_t thr
   scenario.config = config;
   scenario.cpus = allowed;
   verification::isolation::LadderIsolator isolator;
-  RealRerunner rerunner(syscalls, LOADFORGE_FAULTY_WORKER, RerunOptions{});
-  scenario.summary = isolate_findings(scenario.report, &machine.value(), isolator, rerunner, 2);
+  RerunOptions rerun_options;
+  rerun_options.stop_asked = stop_asked;
+  RealRerunner rerunner(syscalls, LOADFORGE_FAULTY_WORKER, rerun_options);
+  scenario.summary =
+      isolate_findings(scenario.report, &machine.value(), isolator, rerunner, 2, stop_asked);
   return scenario;
 }
 
@@ -123,6 +131,40 @@ const verification::IsolationReport* isolated(const Scenario& scenario, std::siz
     }
   }
   return nullptr;
+}
+
+TEST(IsolationLadder, ASignalDuringAReRunThatNeverEndsEndsItAtOnceAndMarksTheRest) {
+  // The re-run of every finding sleeps a minute; the stop comes a second and a half after the
+  // first look. Without it the ladder would take minutes: three rungs of up to 60 s each.
+  std::optional<std::chrono::steady_clock::time_point> first_look;
+  const StopAsked stop_asked = [&first_look]() -> std::optional<int> {
+    const auto now = std::chrono::steady_clock::now();
+    if (!first_look.has_value()) {
+      first_look = now;
+    }
+    return now - *first_look > std::chrono::milliseconds{1500} ? std::optional<int>{SIGINT}
+                                                               : std::nullopt;
+  };
+  const auto started = std::chrono::steady_clock::now();
+  const auto scenario = run_scenario("stall", 1, 2, "compression", stop_asked);
+  if (!scenario.has_value()) {
+    GTEST_SKIP() << "needs two CPUs this process may use";
+  }
+  EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds{30})
+      << "the minute-long re-run was ended by the signal";
+  EXPECT_EQ(scenario->report.late_signal, std::optional<int>{SIGINT});
+  std::size_t waiting = 0;
+  for (const WorkerReport& worker : scenario->report.workers) {
+    for (const FindingReport& finding : worker.findings) {
+      if (finding.not_isolated == "not performed: the re-runs were interrupted by SIGINT") {
+        ++waiting;
+      }
+    }
+  }
+  EXPECT_GT(waiting, 0U) << "the findings the ladder never got to say why";
+  errno = 0;
+  EXPECT_EQ(::waitpid(-1, nullptr, WNOHANG), -1) << "no re-run is left running";
+  EXPECT_EQ(errno, ECHILD);
 }
 
 TEST(IsolationLadder, ACorruptionThatRecursEverywhereIsNotCoreLocal) {

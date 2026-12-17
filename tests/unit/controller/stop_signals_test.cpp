@@ -76,6 +76,31 @@ TEST(StopSignals, MoreSignalsThanOneLookTakesAreTakenByTheNext) {
   EXPECT_EQ(stop.received().size(), kMoreThanOneLook);
 }
 
+TEST(StopSignals,
+     AfterTheRunOnlyASignalPastTheOnesTheRunHandledIsTheAnswerAndItReleasesTheHandlers) {
+  FakeSyscalls syscalls;
+  StopSignals stop(syscalls);
+  ASSERT_TRUE(stop.install().has_value());
+  ASSERT_TRUE(syscalls.raise_diverted(SIGINT));
+  ASSERT_TRUE(stop.absorb().has_value());  // The run's own.
+  EXPECT_EQ(stop.first_after_the_run(1), std::nullopt) << "nothing new";
+  EXPECT_FALSE(syscalls.signals_diverted().empty()) << "still caught";
+
+  ASSERT_TRUE(syscalls.raise_diverted(SIGTERM));
+  EXPECT_EQ(stop.first_after_the_run(1), std::optional<int>{SIGTERM});
+  EXPECT_TRUE(syscalls.signals_diverted().empty()) << "a second signal now has its default action";
+  EXPECT_EQ(stop.first_after_the_run(1), std::optional<int>{SIGTERM}) << "and the answer stays";
+  EXPECT_EQ(stop.first_after_the_run(2), std::nullopt);
+}
+
+TEST(StopSignals, ALookThatFailsAfterTheRunIsNoSignal) {
+  FakeSyscalls syscalls;
+  StopSignals stop(syscalls);
+  ASSERT_TRUE(stop.install().has_value());
+  syscalls.fail_poll(EIO);
+  EXPECT_EQ(stop.first_after_the_run(0), std::nullopt);
+}
+
 TEST(StopSignals, ReleasingPutsBothSignalsBackAndClosesThePipe) {
   FakeSyscalls syscalls;
   StopSignals stop(syscalls);

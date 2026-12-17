@@ -60,6 +60,16 @@ std::optional<int> StopSignals::first() const noexcept {
   return received_.front();
 }
 
+std::optional<int> StopSignals::first_after_the_run(std::size_t already) {
+  if (read_fd_ >= 0 && absorb().value_or(0) > 0) {
+    release();
+  }
+  if (received_.size() <= already) {
+    return std::nullopt;
+  }
+  return received_[already];
+}
+
 void StopSignals::release() noexcept {
   if (read_fd_ < 0) {
     return;

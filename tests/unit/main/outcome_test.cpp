@@ -21,6 +21,7 @@
 #include "controller/temperature.hpp"
 #include "unit/controller/consumer_models.hpp"
 #include "unit/controller/machine_tree.hpp"
+#include "unit/controller/telemetry_mocks.hpp"
 
 namespace loadforge::cli {
 namespace {
@@ -241,6 +242,134 @@ TEST(FinishRun, OnlyAWrongResultIsToldWhyItWasNotRepeated) {
             std::string::npos);
   EXPECT_TRUE(report.workers[0].findings[1].not_isolated.empty())
       << "a check that was not made has nothing to repeat, and says nothing of it here";
+}
+
+/// A re-runner that raises the stop on its `stop_on`th call, as a signal that comes while the
+/// re-runs are under way.
+class StopRaising final : public controller::ChildAwareRerunner {
+ public:
+  void use(const controller::WorkerWork& /*work*/) override {}
+  [[nodiscard]] verification::RerunOutcome rerun(
+      const verification::WrongResult& /*finding*/,
+      const verification::RerunRequest& /*request*/) override {
+    if (++asked >= stop_on) {
+      stopped = true;
+    }
+    return verification::RerunOutcome::kClean;
+  }
+  [[nodiscard]] std::optional<int> child_exit_code() const noexcept override { return {}; }
+  int stop_on = 2;
+  int asked = 0;
+  bool stopped = false;
+};
+
+TEST(AfterIsolation, ASignalDuringTheReRunsStopsThemMarksTheRestAndStillConcludes) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  StopRaising rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  for (int more = 0; more < 2; ++more) {
+    report.workers[0].findings.push_back(report.workers[0].findings[0]);
+  }
+  IsolationGuards guards;
+  guards.stop_asked = [&rerunner]() -> std::optional<int> {
+    return rerunner.stopped ? std::optional<int>{SIGINT} : std::nullopt;
+  };
+  int concluded = 0;
+  const int code = after_isolation(
+      report, &machine, isolator, rerunner, 5, reporter,
+      [&] {
+        ++concluded;
+        return exit_code_for(report, a_config());
+      },
+      guards);
+  EXPECT_EQ(concluded, 1) << "the result is still written";
+  EXPECT_EQ(reporter.isolations, 1);
+  EXPECT_EQ(code, kExitWrongResult) << "a finding outranks the signal";
+  EXPECT_EQ(report.late_signal, std::optional<int>{SIGINT});
+  EXPECT_TRUE(report.workers[0].findings[0].isolation.has_value());
+  EXPECT_TRUE(report.workers[0].findings[1].isolation.has_value())
+      << "the second re-run raised the stop, and its finding was under way";
+  EXPECT_EQ(report.workers[0].findings[2].not_isolated,
+            "not performed: the re-runs were interrupted by SIGINT");
+  const results::RunResult result = to_run_result(report, a_config());
+  EXPECT_NE(result.ended_by.words.find("; then the re-runs were interrupted by SIGINT"),
+            std::string::npos)
+      << result.ended_by.words;
+  EXPECT_EQ(result.ended_by.code, results::EndCode::kWorkersGone)
+      << "the run itself ended as it did, and the signal is not its cause";
+  EXPECT_FALSE(result.ended_by.signal.has_value());
+}
+
+TEST(AfterIsolation, ASignalInTheLastMomentOfACleanRunIsTheCodeAndNothingIsRepeated) {
+  controller_testing::ModelIsolator isolator;
+  StopRaising rerunner;
+  Counting reporter;
+  controller::RunReport report;
+  report.workers = {checked_worker()};
+  IsolationGuards guards;
+  guards.stop_asked = [] { return std::optional<int>{SIGTERM}; };
+  const int code = after_isolation(
+      report, nullptr, isolator, rerunner, 5, reporter,
+      [&] { return exit_code_for(report, a_config()); }, guards);
+  EXPECT_EQ(code, 143);
+  EXPECT_EQ(rerunner.asked, 0);
+  EXPECT_EQ(reporter.isolations, 0);
+}
+
+TEST(AfterIsolation, AMachineAtItsCeilingAtTheEndOfTheRunGetsNoReRuns) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  IsolationGuards guards;
+  guards.held_off = "the last temperature reading of the run was too high";
+  EXPECT_EQ(after_isolation(
+                report, &machine, isolator, rerunner, 5, reporter,
+                [&] { return exit_code_for(report, a_config()); }, guards),
+            kExitWrongResult);
+  EXPECT_EQ(rerunner.asked, 0);
+  EXPECT_EQ(reporter.isolations, 1);
+  EXPECT_EQ(report.workers[0].findings[0].not_isolated,
+            "not performed: the last temperature reading of the run was too high");
+}
+
+TEST(HotAtTheEnd, OnlyAReadingAtOrAboveTheCeilingInTheLastRoundHoldsTheReRunsOff) {
+  mocks::MockTimeline timeline;
+  telemetry::Metric metric{"thermal.package",
+                           telemetry::Unit::kCelsius,
+                           telemetry::Kind::kGauge,
+                           telemetry::Scope::kPackage,
+                           0,
+                           std::nullopt,
+                           "hwmon:coretemp"};
+  const auto series = timeline.add_series(metric);
+  ASSERT_TRUE(series.has_value());
+  ASSERT_TRUE(timeline.append(series.value(), {1'000, telemetry::Gauge{70.0}}).has_value());
+  ASSERT_TRUE(timeline.append(series.value(), {2'000, telemetry::Gauge{91.0}}).has_value());
+  config::Config config = a_config();
+  controller::RunReport report;
+  report.sampling.rounds = 2;
+  report.sampling.last_round_ns = 2'000;
+
+  EXPECT_FALSE(hot_at_the_end(timeline, config, report).has_value()) << "no ceiling is set";
+  config.limits.max_temperature_c = 90;
+  const std::optional<std::string> hot = hot_at_the_end(timeline, config, report);
+  ASSERT_TRUE(hot.has_value());
+  EXPECT_EQ(*hot,
+            "the last temperature reading of the run, thermal.package 0 (hwmon:coretemp) read "
+            "91.0 C, at or above the ceiling of 90 C, leaves no room for load the ceiling does "
+            "not watch");
+  config.limits.max_temperature_c = 92;
+  EXPECT_FALSE(hot_at_the_end(timeline, config, report).has_value()) << "below the ceiling";
+  report.sampling.last_round_ns = 3'000;  // A round with no reading in it: nothing is known.
+  EXPECT_FALSE(hot_at_the_end(timeline, config, report).has_value());
+  report.sampling.rounds = 0;
+  EXPECT_FALSE(hot_at_the_end(timeline, config, report).has_value()) << "no round was taken";
 }
 
 TEST(FinishRun, AWrongResultFollowedByASignalIsNotRepeatedAndKeepsItsCode) {

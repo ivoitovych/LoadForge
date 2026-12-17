@@ -14,10 +14,13 @@
 //   LOADFORGE_FAULT=threads        every fifth unit computed by more than one thread
 //   LOADFORGE_FAULT=input          every fifth unit's input differs when generated the second time
 //   LOADFORGE_FAULT=unchecked      the oracles refuse to judge anything
-//   LOADFORGE_FAULT=dense          every fifth dense_linear output has its exponents flipped
+//   LOADFORGE_FAULT=stall          every fifth unit, and a re-run never finishes (it sleeps a
+//   minute) LOADFORGE_FAULT=dense          every fifth dense_linear output has its exponents
+//   flipped
 
 #include <sched.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -50,7 +54,8 @@ struct Fault {
     kThreads,
     kInput,
     kUnchecked,
-    kDense
+    kDense,
+    kStall
   } kind = Kind::kNone;
   int cpu = -1;
   bool rerun = false;
@@ -80,6 +85,9 @@ class Corrupting final : public Workload {
                std::span<std::byte> scratch,
                loadforge::worker::Executor& executor) const noexcept override {
     inner_->compute(index, input, output, scratch, executor);
+    if (fault_.kind == Fault::Kind::kStall && fault_.rerun) {
+      std::this_thread::sleep_for(std::chrono::seconds(60));
+    }
     if (index % 5 != 0 || !applies(executor)) {
       return;
     }
@@ -96,6 +104,7 @@ class Corrupting final : public Workload {
   [[nodiscard]] bool applies(const loadforge::worker::Executor& executor) const noexcept {
     switch (fault_.kind) {
       case Fault::Kind::kAll:
+      case Fault::Kind::kStall:
         return true;
       case Fault::Kind::kCore:
         return fault_.cpu == sched_getcpu();
@@ -200,6 +209,8 @@ Fault read_fault(bool rerun) {
     fault.kind = Fault::Kind::kInput;
   } else if (spec == "unchecked") {
     fault.kind = Fault::Kind::kUnchecked;
+  } else if (spec == "stall") {
+    fault.kind = Fault::Kind::kStall;
   } else if (spec == "dense") {
     fault.kind = Fault::Kind::kDense;
   } else if (spec == "threads") {

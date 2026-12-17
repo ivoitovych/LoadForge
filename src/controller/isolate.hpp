@@ -45,10 +45,16 @@ struct IsolationSummary {
 
 /// Isolates up to `limit` wrong results of each worker in `report`, writing each result into
 /// the finding it is about.
+///
+/// `stop_asked`, when given, is looked at before each finding. Once it answers a signal no
+/// other is isolated: each wrong result still waiting says "not performed: ... interrupted by
+/// SIGINT", and `report.late_signal` holds the signal. A finding whose ladder was under way
+/// keeps what the ladder had done.
 [[nodiscard]] IsolationSummary isolate_findings(RunReport& report,
                                                 const topology::Snapshot* machine,
                                                 verification::Isolator& isolator,
-                                                ChildAwareRerunner& rerunner, std::size_t limit);
+                                                ChildAwareRerunner& rerunner, std::size_t limit,
+                                                const StopAsked& stop_asked = {});
 
 }  // namespace loadforge::controller
 

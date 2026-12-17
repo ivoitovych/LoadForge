@@ -8,6 +8,7 @@
 
 #include "controller/report.hpp"
 #include "controller/rerun.hpp"
+#include "controller/stop_signals.hpp"
 #include "topology/snapshot.hpp"
 #include "verification/isolation.hpp"
 #include "verification/isolation/placement.hpp"
@@ -17,8 +18,14 @@ namespace loadforge::controller {
 
 IsolationSummary isolate_findings(RunReport& report, const topology::Snapshot* machine,
                                   verification::Isolator& isolator, ChildAwareRerunner& rerunner,
-                                  std::size_t limit) {
+                                  std::size_t limit, const StopAsked& stop_asked) {
   IsolationSummary summary;
+  const auto interrupted = [&report, &stop_asked] {
+    if (!report.late_signal.has_value() && stop_asked) {
+      report.late_signal = stop_asked();
+    }
+    return report.late_signal.has_value();
+  };
   for (WorkerReport& worker : report.workers) {
     if (!worker.work.has_value()) {
       continue;
@@ -46,6 +53,11 @@ IsolationSummary isolate_findings(RunReport& report, const topology::Snapshot* m
       }
       if (machine == nullptr) {
         finding.not_isolated = "no topology snapshot to name another core from";
+        continue;
+      }
+      if (interrupted()) {
+        finding.not_isolated = "not performed: the re-runs were interrupted by ";
+        finding.not_isolated += signal_name(report.late_signal.value_or(0));
         continue;
       }
       const verification::Placement placement =

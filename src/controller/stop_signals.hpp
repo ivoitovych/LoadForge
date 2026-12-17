@@ -59,6 +59,13 @@ class StopSignals {
   /// The first of them: the one that asked for the stop.
   [[nodiscard]] std::optional<int> first() const noexcept;
 
+  /// For the steps after the run (the re-runs): looks once for a signal and
+  /// answers the first one received after the `already` that the run handled,
+  /// if there is one. When one is found the handlers are released at once, so
+  /// that a second signal has its default action and ends the process, as it
+  /// does when nothing is catching it.
+  [[nodiscard]] std::optional<int> first_after_the_run(std::size_t already);
+
   /// Puts both signals back to their default action and closes the pipe.
   /// Silent: it runs on every way out. Does nothing when not installed.
   void release() noexcept;
