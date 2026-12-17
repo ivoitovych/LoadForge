@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <ranges>
 
 #include "primitives/rng/philox.hpp"
 
@@ -62,7 +63,7 @@ void handoff_unit(void* context, std::size_t index, std::size_t /*slot*/) noexce
   run.cells[index].payload = payload_of(run.seed, index);
   run.cells[index].ready.store(1, Store);
   Seen seen;
-  for (std::size_t other = 0; other < run.cells.size(); ++other) {
+  for (const std::size_t other : std::views::iota(std::size_t{0}, run.cells.size())) {
     if (other == index || run.cells[other].ready.load(Load) != 1) {
       continue;
     }
