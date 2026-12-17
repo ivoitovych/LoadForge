@@ -1473,6 +1473,35 @@ hooks
 expect "no argument FAILS"                                     1 $? "usage" "$out"
 rm -rf "$th"
 
+# ---- the build flags a run records ------------------------------------------
+# The fingerprint of a run names the flags the build was compiled with. They were a
+# -D on the command line, and a flags string of several words came out of the build
+# tool, and out of a compiler plugin that reads the command line back from the debug
+# information, in pieces ("unknown argument: '-g\\'"). They are a string literal in a
+# generated header now: configure with flags that have spaces and quotes in them, and
+# read the literal back through a compiler.
+bf="$(mktemp -d)"
+if cmake -S "$ROOT" -B "$bf/build" -G Ninja -DLOADFORGE_BUILD_TESTS=OFF \
+     -DCMAKE_CXX_FLAGS='-Wall -g -DWORD="two words"' > "$bf/configure.log" 2>&1; then
+  header="$bf/build/generated/controller/results/build_flags.hpp"
+  printf '#include <cstdio>\n#include "%s"\nint main() { std::puts(LOADFORGE_BUILD_FLAGS); }\n' \
+    "$header" > "$bf/read.cpp"
+  if ${CXX:-c++} -std=c++20 -o "$bf/read" "$bf/read.cpp" 2> "$bf/compile.log"; then
+    out="$("$bf/read")"
+    expect "flags of several words and quotes survive into the fingerprint" 0 \
+      "$([ "$out" = '-Wall -g -DWORD="two words" -ffp-contract=off' ]; echo $?)" "" "$out"
+  else
+    echo "  FAIL  the generated build_flags.hpp does not compile"; sed 's/^/          /' "$bf/compile.log"
+    fail=$((fail + 1))
+  fi
+  expect "no compile command carries the flags as a definition" 0 \
+    "$(grep -c 'LOADFORGE_BUILD_FLAGS' "$bf/build/compile_commands.json")" "" ""
+else
+  echo "  FAIL  the project does not configure with multi-word CMAKE_CXX_FLAGS"
+  sed 's/^/          /' "$bf/configure.log"; fail=$((fail + 1))
+fi
+rm -rf "$bf"
+
 # ---- the version string ------------------------------------------------------
 # A release sets the milestone empty and must report the bare version: the release
 # workflow refuses a tag that differs from what `loadforge --version` prints, and

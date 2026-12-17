@@ -12,8 +12,12 @@ if(_lf_build_type)
 endif()
 string(APPEND _lf_flags " -ffp-contract=off")
 string(STRIP "${_lf_flags}" _lf_flags)
-string(REPLACE "\\" "" _lf_flags "${_lf_flags}")
-string(REPLACE "\"" "" _lf_flags "${_lf_flags}")
+# The flags become a C string literal in a generated header (build_flags.hpp.in),
+# so a backslash and a quote are escaped, not dropped.
+string(REPLACE "\\" "\\\\" _lf_flags "${_lf_flags}")
+string(REPLACE "\"" "\\\"" _lf_flags "${_lf_flags}")
+configure_file(build_flags.hpp.in
+  "${CMAKE_BINARY_DIR}/generated/controller/results/build_flags.hpp" @ONLY)
 
 set(_lf_commit "")
 find_package(Git QUIET)
@@ -38,5 +42,4 @@ loadforge_component(loadforge_controller_results
     fingerprint.cpp
   LINK loadforge_controller loadforge_resources loadforge_topology loadforge_platform)
 target_compile_definitions(loadforge_controller_results PRIVATE
-  LOADFORGE_BUILD_FLAGS="${_lf_flags}"
   LOADFORGE_GIT_COMMIT="${_lf_commit}")

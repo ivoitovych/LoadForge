@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Generated from src/controller/results/build_flags.hpp.in by CMake. Do not edit.
+#ifndef LOADFORGE_CONTROLLER_RESULTS_BUILD_FLAGS_HPP
+#define LOADFORGE_CONTROLLER_RESULTS_BUILD_FLAGS_HPP
+
+// The flags this build was compiled with, as one string literal. A file and
+// not a -D on the command line: a definition with spaces and quotes in it
+// reaches the compiler through the build tool's quoting, and through a plugin
+// that reads the command line back out of the debug information (Mull does),
+// and one of those splits it into pieces.
+#define LOADFORGE_BUILD_FLAGS "@_lf_flags@"
+
+#endif
