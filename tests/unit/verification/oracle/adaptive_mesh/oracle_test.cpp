@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -20,6 +21,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -116,6 +118,25 @@ TEST(AdaptiveMeshSamples, SampleJIsACellWithAnIndexInItsEightAndTheyAreAFunction
     distinct.insert(cells);
   }
   EXPECT_GT(distinct.size(), 15U);
+}
+
+TEST(AdaptiveMeshSamples, AreTheCellsTheRuleNamesForKnownIndices) {
+  // Sample j is 8 j + mix(mix(index) + j) mod 8, mix the splitmix64 finaliser.
+  // The rows are that rule worked out apart from the code: cells drawn from
+  // other numbers would still lie in their eights and be a function of the
+  // index, and would check other cells than the rule says.
+  const std::vector<std::pair<std::uint64_t, std::array<std::size_t, spec::kSampledCells>>> known =
+      {{0, {7,   15,  20,  26,  38,  47,  51,  62,  71,  77,  87,  91,  97,  110, 119, 127,
+            129, 140, 146, 158, 164, 172, 177, 186, 196, 206, 213, 219, 229, 237, 241, 253}},
+       {1, {6,   11,  19,  31,  35,  42,  50,  60,  65,  75,  81,  90,  100, 111, 117, 125,
+            134, 142, 146, 156, 163, 169, 180, 187, 192, 205, 212, 217, 225, 236, 240, 250}},
+       {12345, {7,   13,  17,  28,  39,  47,  49,  60,  64,  78,  81,  91,  99,  109, 113, 126,
+                132, 137, 149, 158, 166, 169, 181, 188, 194, 202, 215, 218, 229, 233, 246, 254}}};
+  for (const auto& [index, cells] : known) {
+    for (std::size_t j = 0; j < cells.size(); ++j) {
+      EXPECT_EQ(sampled_cell(index, j), cells.at(j)) << "index " << index << " sample " << j;
+    }
+  }
 }
 
 TEST(AdaptiveMeshSamples, EveryPositionInAnEightIsReachedBySomeIndex) {

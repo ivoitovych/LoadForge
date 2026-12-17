@@ -8,6 +8,8 @@
 #include "verification/oracle/stencil/stencil_oracle.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -156,6 +159,85 @@ TEST(StencilOracleTolerance, ACellOffByMoreThanTheToleranceIsCaughtAndLessIsHeld
       }
     }
   }
+}
+
+TEST(StencilOracleTolerance, ACellOffByExactlyTheToleranceIsHeld) {
+  // Every exact result is zero (lone_cell_grid), so an output cell of exactly
+  // the limit is a residual of exactly the limit: within it, not past it.
+  const auto oracle = make_oracle();
+  const double limit = expected_limit();
+  for (const std::uint64_t index : {std::uint64_t{0}, std::uint64_t{3}}) {
+    const std::vector<double> grid = lone_cell_grid(index);
+    ASSERT_FALSE(grid.empty()) << "index " << index;
+    const auto origins = window_origins(index);
+    for (const Origin origin : origins) {
+      std::vector<double> output(spec::kEdge * spec::kEdge, 0.0);
+      output[origin.row * spec::kEdge + origin.column] = limit;
+      const Verdict verdict =
+          check_unit(*oracle, Unit{index, evidence::bytes_of(grid), evidence::bytes_of(output)});
+      ASSERT_TRUE(std::holds_alternative<Agreement>(verdict)) << "index " << index;
+      EXPECT_EQ(std::get<Agreement>(verdict).blocks_compared, spec::kCellsChecked);
+    }
+  }
+}
+
+TEST(StencilOracleInput, TheOracleReadsTheEvidenceAndNothingBeyondIt) {
+  // The input is a view of a longer buffer whose next cell is not a valid one
+  // (magnitude above 1): a read of one cell more than the grid would refuse
+  // the unit as an input the tolerance cannot be derived for.
+  const auto oracle = make_oracle();
+  const std::vector<double> grid = lone_cell_grid(0);
+  ASSERT_FALSE(grid.empty());
+  std::vector<std::byte> input = evidence::bytes_of(grid);
+  const std::vector<std::byte> beyond = evidence::bytes_of(std::vector<double>{2.0});
+  input.insert(input.end(), beyond.begin(), beyond.end());
+  const std::vector<std::byte> output =
+      evidence::bytes_of(std::vector<double>(spec::kEdge * spec::kEdge, 0.0));
+  const Verdict verdict = oracle->check(
+      UnitEvidence{0, std::span<const std::byte>(input).first(spec::kInputBytes), output});
+  EXPECT_TRUE(std::holds_alternative<Agreement>(verdict));
+}
+
+/// Bytes that end where the process's memory ends: the page after them cannot
+/// be read, so a read of one byte more than they hold is a signal, not a value.
+class BytesBeforeAnUnreadablePage {
+ public:
+  explicit BytesBeforeAnUnreadablePage(std::span<const std::byte> bytes) {
+    const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+    const std::size_t readable = (bytes.size() + page - 1) / page * page;
+    size_ = readable + page;
+    base_ = mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    EXPECT_NE(base_, MAP_FAILED);
+    EXPECT_EQ(mprotect(static_cast<std::byte*>(base_) + readable, page, PROT_NONE), 0);
+    first_ = static_cast<std::byte*>(base_) + readable - bytes.size();
+    std::copy(bytes.begin(), bytes.end(), first_);
+    count_ = bytes.size();
+  }
+  BytesBeforeAnUnreadablePage(const BytesBeforeAnUnreadablePage&) = delete;
+  BytesBeforeAnUnreadablePage& operator=(const BytesBeforeAnUnreadablePage&) = delete;
+  ~BytesBeforeAnUnreadablePage() { munmap(base_, size_); }
+  [[nodiscard]] std::span<const std::byte> bytes() const { return {first_, count_}; }
+
+ private:
+  void* base_ = nullptr;
+  std::size_t size_ = 0;
+  std::byte* first_ = nullptr;
+  std::size_t count_ = 0;
+};
+
+TEST(StencilOracleInput, NoWindowReadsPastTheLastCellOfTheGrid) {
+  // The windows at the far corner reach the grid's edge, where the padding
+  // that stands for the cells beyond is zero and is never loaded from the
+  // input: nothing of the input after its last cell is read.
+  const auto oracle = make_oracle();
+  const std::vector<double> grid = lone_cell_grid(0);
+  ASSERT_FALSE(grid.empty());
+  const std::vector<std::byte> input = evidence::bytes_of(grid);
+  const BytesBeforeAnUnreadablePage guarded(input);
+  const std::vector<std::byte> output =
+      evidence::bytes_of(std::vector<double>(spec::kEdge * spec::kEdge, 0.0));
+  const Verdict verdict = oracle->check(UnitEvidence{0, guarded.bytes(), output});
+  EXPECT_TRUE(std::holds_alternative<Agreement>(verdict));
 }
 
 TEST(StencilOracleTolerance, TheToleranceScalesWithTheLargestCellOfTheWholeGrid) {

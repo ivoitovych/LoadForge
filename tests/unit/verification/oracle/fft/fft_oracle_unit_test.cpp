@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <numbers>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "oracle/verification/oracle/fft/fft_evidence.hpp"
@@ -155,6 +156,26 @@ TEST(FftSampledBins, AreSortedDistinctPinnedAndAFunctionOfTheIndexAlone) {
     distinct_sets.insert(std::vector<std::uint32_t>(bins.begin(), bins.end()));
   }
   EXPECT_GT(distinct_sets.size(), 1990U) << "units are spread over the bins, not all alike";
+}
+
+TEST(FftSampledBins, AreTheBinsTheRuleNamesForKnownIndices) {
+  // Bin 0 and bin n/2, then seven bins of the lower half, 1 + (l + 293 i) mod
+  // 2047, and seven of the upper, 2049 + (h + 293 i) mod 2047, i = 0..6, with
+  // l = mix(index) mod 2047, h = mix(index ^ 0xA5A5A5A5A5A5A5A5) mod 2047 and
+  // mix the splitmix64 finaliser. The rows are that rule worked out apart from
+  // the code: a sample taken from other numbers is still sorted, distinct and
+  // a function of the index, and would check other bins than the rule says.
+  using Bins = std::array<std::uint32_t, spec::kSampledBins>;
+  const std::vector<std::pair<std::uint64_t, Bins>> known = {
+      {0,
+       {0, 103, 396, 689, 982, 1275, 1568, 1857, 2048, 2230, 2523, 2816, 3109, 3402, 3695, 3984}},
+      {1,
+       {0, 274, 567, 860, 1153, 1446, 1739, 2028, 2048, 2142, 2435, 2728, 3017, 3310, 3603, 3896}},
+      {12345,
+       {0, 243, 536, 829, 1122, 1415, 1708, 2001, 2048, 2095, 2388, 2681, 2974, 3267, 3560, 3853}}};
+  for (const auto& [index, bins] : known) {
+    EXPECT_EQ(sampled_bins(index), bins) << "index " << index;
+  }
 }
 
 TEST(FftSampledBins, TheLargestIndexIsSampledToo) {
