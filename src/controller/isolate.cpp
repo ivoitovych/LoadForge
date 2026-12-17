@@ -16,16 +16,22 @@
 
 namespace loadforge::controller {
 
+namespace {
+
+/// Whether a signal asked for the end: looked for until one is found, and kept.
+bool interrupted(RunReport& report, const StopAsked& stop_asked) {
+  if (!report.late_signal.has_value() && stop_asked) {
+    report.late_signal = stop_asked();
+  }
+  return report.late_signal.has_value();
+}
+
+}  // namespace
+
 IsolationSummary isolate_findings(RunReport& report, const topology::Snapshot* machine,
                                   verification::Isolator& isolator, ChildAwareRerunner& rerunner,
                                   std::size_t limit, const StopAsked& stop_asked) {
   IsolationSummary summary;
-  const auto interrupted = [&report, &stop_asked] {
-    if (!report.late_signal.has_value() && stop_asked) {
-      report.late_signal = stop_asked();
-    }
-    return report.late_signal.has_value();
-  };
   for (WorkerReport& worker : report.workers) {
     if (!worker.work.has_value()) {
       continue;
@@ -55,7 +61,7 @@ IsolationSummary isolate_findings(RunReport& report, const topology::Snapshot* m
         finding.not_isolated = "no topology snapshot to name another core from";
         continue;
       }
-      if (interrupted()) {
+      if (interrupted(report, stop_asked)) {
         finding.not_isolated = "not performed: the re-runs were interrupted by ";
         finding.not_isolated += signal_name(report.late_signal.value_or(0));
         continue;

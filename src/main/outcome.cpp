@@ -248,16 +248,17 @@ std::optional<std::string> hot_at_the_end(const telemetry::TimelineView& timelin
   }
   // The watch reads the round it is given as its baseline: the run's last one, taken
   // after the workers were gone, is the latest look at the machine there is.
-  // No allowance for sensors that cannot be read: a reading that is not there is not a hot one.
+  // The allowance for sensors that cannot be read is endless: a reading that is not there is not a
+  // hot one.
   const controller::TemperatureWatch watch(timeline, *config.limits.max_temperature_c,
                                            std::numeric_limits<std::int64_t>::max(),
                                            report.sampling.last_round_ns);
-  if (!watch.hot_at_start().has_value() ||
-      watch.hot_at_start()->cause != controller::StopCause::kReached) {
-    return std::nullopt;
+  const std::optional<controller::TemperatureStop>& hot = watch.hot_at_start();
+  if (!hot.has_value()) {
+    return std::nullopt;  // With no allowance for unreadable sensors, only a reading can be hot.
   }
   std::string text = "the last temperature reading of the run, ";
-  text += controller::describe_reading(*watch.hot_at_start());
+  text += controller::describe_reading(*hot);
   text += ", leaves no room for load the ceiling does not watch";
   return text;
 }

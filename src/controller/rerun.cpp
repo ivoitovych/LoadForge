@@ -54,7 +54,7 @@ verification::RerunOutcome outcome_of(const platform::ExitStatus& status) {
 
 RealRerunner::RealRerunner(platform::Syscalls& syscalls, std::string executable,
                            RerunOptions options)
-    : syscalls_(&syscalls), executable_(std::move(executable)), options_(options) {}
+    : syscalls_(&syscalls), executable_(std::move(executable)), options_(std::move(options)) {}
 
 bool RealRerunner::stop_asked() const {
   return options_.stop_asked && options_.stop_asked().has_value();
