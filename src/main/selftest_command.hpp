@@ -53,12 +53,23 @@ inline constexpr std::uint64_t kSelftestFootprintBytes = std::uint64_t{3} << 20U
 ///   seed             `--seed`.
 ///   verbose          `--verbose`: the machine's and the build's paths, each check's tally,
 ///                    and every finding in full.
+///   machine_line_bytes   the cache-line size the machine's topology reports, or 0 when it
+///                    reports none or could not be read (machine_line_bytes()). The checks
+///                    use it, or 64 when it is 0, and say which.
 struct SelftestOptions {
   std::optional<simd::IsaPath> isa;
   std::uint64_t footprint_bytes = kSelftestFootprintBytes;
   std::uint64_t seed = 1;
   bool verbose = false;
+  std::uint32_t machine_line_bytes = 0;
 };
+
+/// The cache-line size of the machine described by the files under `sysfs_root`, as `stress`
+/// would find it (line_bytes_of), best effort: 0 when the machine cannot be described or
+/// reports none. A selftest does not fail for it: on a machine where `stress` would refuse it
+/// still runs, and says so (docs/journal/34e-selftest.md).
+[[nodiscard]] std::uint32_t machine_line_bytes(platform::Syscalls& syscalls,
+                                               std::string_view sysfs_root);
 
 /// The arguments after `selftest`: `--isa PATH`, `--footprint SIZE`, `--seed N` and `--verbose`,
 /// in any order, each once. A refusal names the argument.

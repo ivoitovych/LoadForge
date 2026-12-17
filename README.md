@@ -254,7 +254,9 @@ run first, on a new machine, a new build, or before a long run. It compares the 
 (below) with the one this source tree expects, then runs three units of every workload at
 3 MiB on the path this CPU would use (and on the scalar path too, when that is another), each
 unit checked by the workload's independent oracle through the code a stress run uses. It
-prints one line per check and a verdict, and takes a few seconds. Exit 0: every check passed.
+prints the machine's cache-line size (read from the topology as `stress` reads it, or 64
+said to be assumed when the machine reports none, in which case `stress` would refuse; the
+exit code does not depend on it), one line per check and a verdict, and takes a few seconds. Exit 0: every check passed.
 Exit 8: a check failed, and the environment is not trustworthy for a hardware verdict: the
 machine may be faulty, the build or the tool may be broken, or the platform may be
 unsupported, and selftest does not say which. Exit 1: an `--isa` this CPU or build cannot

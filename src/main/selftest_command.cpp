@@ -14,9 +14,12 @@
 #include "core/byte_size.hpp"
 #include "core/parse_number.hpp"
 #include "core/version.hpp"
+#include "main/cli.hpp"
 #include "main/outcome.hpp"
 #include "main/selftest.hpp"
+#include "platform/fs.hpp"
 #include "platform/syscalls.hpp"
+#include "topology/snapshot.hpp"
 #include "verification/oracle.hpp"
 #include "verification/record.hpp"
 #include "verification/record/render.hpp"
@@ -105,6 +108,13 @@ std::string tally_line(const verification::Tally& tally) {
          std::to_string(tally.integrity_checked) + " bracketed by the input-integrity check";
 }
 
+/// What a stress run would be refused for lacking, and a selftest assumes.
+constexpr std::uint32_t kAssumedLineBytes = 64;
+
+std::uint32_t line_bytes_used(const SelftestOptions& options) {
+  return options.machine_line_bytes != 0 ? options.machine_line_bytes : kAssumedLineBytes;
+}
+
 struct Outcome {
   verification::Tally tally;
   std::vector<verification::ErrorRecord> records;
@@ -141,6 +151,7 @@ Check oracle_check(platform::Syscalls& syscalls, const worker::Services& service
   args.footprint_bytes = options.footprint_bytes;
   args.isa = path;
   args.lock = verification::LockPolicy::kNone;
+  args.line_bytes = line_bytes_used(options);
   auto prepared = worker::prepare(syscalls, args, {}, 0, services);
   if (!prepared.has_value()) {
     check.detail = "could not be set up: " + worker::describe(prepared.error());
@@ -212,6 +223,12 @@ void print_header(std::ostream& out, const worker::Services& services,
   out << "loadforge selftest " << core::kVersion << ": " << kSelftestUnits
       << " unit(s) of each workload at a footprint of " << options.footprint_bytes
       << " bytes, seed " << options.seed << "\n";
+  if (options.machine_line_bytes != 0) {
+    out << "  cache line: " << options.machine_line_bytes << " bytes (from the topology)\n";
+  } else {
+    out << "  cache line: " << kAssumedLineBytes
+        << " bytes (assumed: this machine reports none; `loadforge stress` would refuse)\n";
+  }
   if (options.verbose) {
     out << "  paths this build holds: " << set_of(simd::compiled_paths()) << "\n"
         << "  paths this CPU can run: " << set_of(services.isa->supported()) << "\n";
@@ -352,15 +369,26 @@ core::Result<SelftestOptions, std::string> parse_selftest_args(
   return options;
 }
 
+std::uint32_t machine_line_bytes(platform::Syscalls& syscalls, std::string_view sysfs_root) {
+  platform::FileSystem sysfs(syscalls);
+  const auto machine = topology::take_snapshot(sysfs, sysfs_root);
+  if (!machine.has_value()) {
+    return 0;
+  }
+  return line_bytes_of(machine.value());
+}
+
 int selftest_command(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
-  const auto options = parse_selftest_args(args);
-  if (!options.has_value()) {
-    err << "loadforge selftest: " << options.error() << "\n";
+  auto parsed = parse_selftest_args(args);
+  if (!parsed.has_value()) {
+    err << "loadforge selftest: " << parsed.error() << "\n";
     return kUsage;
   }
   platform::RealSyscalls syscalls;
   const worker::ProductionServices production;
-  return run_selftest(syscalls, production.services(), options.value(),
+  SelftestOptions options = parsed.value();
+  options.machine_line_bytes = machine_line_bytes(syscalls, topology::kDefaultSysfsRoot);
+  return run_selftest(syscalls, production.services(), options,
                       ExpectedDigests{selftest::kExpectedCorpusDigest, selftest::kExpectedDigest},
                       out, err);
 }

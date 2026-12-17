@@ -84,6 +84,9 @@ class MachineTree {
     return topology::take_snapshot(filesystem, root_.string());
   }
 
+  /// The directory the tree is built in, as the sysfs root a reader is given.
+  [[nodiscard]] std::string root() const { return root_.string(); }
+
   /// The snapshot, or a failed test: for a tree the test built to be accepted.
   [[nodiscard]] topology::Snapshot accepted() const { return snapshot().value(); }
 

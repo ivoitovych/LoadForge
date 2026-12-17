@@ -37,7 +37,7 @@ work continues.
   temperature ceiling or a signal (34a D6, 34b D3); a run-level `ended_by` in the result schema
   (34a D8); whether a stopped run's verdict should be `incomplete` and not `clean` (today it prints
   `verdict: clean` and exits 7 or 130); whether `selftest` should read the cache-line size and not
-  assume 64 (34e); whether real machines need a per-sensor exclusion for the ceiling (34a D2). Item 43
+  assume 64 (34e; done in this change: it reads the topology best effort and says which it used, `docs/journal/45-selftest-cache-line.md`); whether real machines need a per-sensor exclusion for the ceiling (34a D2). Item 43
   prepares the evidence for each.
 
 ## Now — finish M1

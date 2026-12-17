@@ -27,6 +27,7 @@
 #include "main/selftest.hpp"
 #include "platform/syscalls.hpp"
 #include "primitives/simd/dispatch.hpp"
+#include "unit/controller/machine_tree.hpp"
 #include "verification/runner.hpp"
 #include "worker/services.hpp"
 #include "workloads/registry/registry.hpp"
@@ -257,6 +258,91 @@ Ran run_over(const worker::Services& services, const SelftestOptions& options,
 
 bool has(const std::string& text, std::string_view part) {
   return text.find(part) != std::string::npos;
+}
+
+// --- the cache line ----------------------------------------------------------------------------
+
+/// A runner double that remembers the line size the setup gave it, and refuses its slice.
+class Recording final : public verification::SliceRunner {
+ public:
+  [[nodiscard]] core::Result<verification::SliceReport, verification::RunnerError> run_slice(
+      const verification::SliceRequest& /*request*/) override {
+    return verification::RunnerError{verification::RunnerFault::kFinished, "recorded"};
+  }
+  [[nodiscard]] core::Result<verification::SliceReport, verification::RunnerError> finish()
+      override {
+    return verification::SliceReport{};
+  }
+  [[nodiscard]] const verification::Tally& total() const noexcept override { return tally_; }
+  [[nodiscard]] const verification::MemoryLock& memory_lock() const noexcept override {
+    return lock_;
+  }
+  static inline std::vector<std::uint32_t> seen;
+
+ private:
+  verification::Tally tally_;
+  verification::MemoryLock lock_;
+};
+
+core::Result<std::unique_ptr<verification::SliceRunner>, verification::RunnerError> make_recording(
+    const verification::RunnerSetup& setup) {
+  Recording::seen.push_back(setup.line_bytes);
+  std::unique_ptr<verification::SliceRunner> runner = std::make_unique<Recording>();
+  return runner;
+}
+
+TEST(SelftestCacheLine, TheTopologysSizeIsUsedByTheChecksAndSaidSo) {
+  const worker::ProductionServices production;
+  worker::Services services = production.services();
+  const TestRegistry registry({"compression"});
+  services.workloads = &registry;
+  services.make_runner = &make_recording;
+  SelftestOptions options;
+  options.isa = IsaPath::kScalar;
+  options.machine_line_bytes = 128;
+  Recording::seen.clear();
+  const Ran run = run_over(services, options, kRight);
+  ASSERT_FALSE(Recording::seen.empty());
+  for (const std::uint32_t line : Recording::seen) {
+    EXPECT_EQ(line, 128U);
+  }
+  EXPECT_TRUE(has(run.out, "cache line: 128 bytes (from the topology)")) << run.out;
+  EXPECT_FALSE(has(run.out, "assumed")) << run.out;
+}
+
+TEST(SelftestCacheLine, AMachineThatReportsNoneGets64SaidToBeAssumedAndTheCodeIsUnchanged) {
+  const worker::ProductionServices production;
+  worker::Services services = production.services();
+  const TestRegistry registry({"compression"});
+  services.workloads = &registry;
+  SelftestOptions options;
+  options.isa = IsaPath::kScalar;
+  const Ran run = run_over(services, options, kRight);
+  EXPECT_EQ(run.code, 0) << run.out;
+  EXPECT_TRUE(has(run.out,
+                  "cache line: 64 bytes (assumed: this machine reports none; `loadforge stress` "
+                  "would refuse)"))
+      << run.out;
+  services.make_runner = &make_recording;
+  Recording::seen.clear();
+  (void)run_over(services, options, kRight);
+  ASSERT_FALSE(Recording::seen.empty());
+  EXPECT_EQ(Recording::seen.front(), 64U);
+}
+
+TEST(SelftestCacheLine, TheSizeIsReadTheWayStressReadsItAndNeverFailsTheCommand) {
+  platform::RealSyscalls syscalls;
+  {
+    const controller_testing::MachineTree tree(controller_testing::MachineShape{2, 128, false});
+    EXPECT_EQ(machine_line_bytes(syscalls, tree.root()), 128U);
+  }
+  {
+    const controller_testing::MachineTree tree(
+        controller_testing::MachineShape{2, std::nullopt, false});
+    EXPECT_EQ(machine_line_bytes(syscalls, tree.root()), 0U) << "none reported";
+  }
+  EXPECT_EQ(machine_line_bytes(syscalls, "/nonexistent/loadforge-sysfs"), 0U)
+      << "a machine that cannot be described is not a failed selftest";
 }
 
 // --- the golden part -------------------------------------------------------------------------
