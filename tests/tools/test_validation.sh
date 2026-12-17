@@ -261,6 +261,11 @@ holds "sensor latency: min, median and max are in order on every row" \
   [ "$(awk -F, 'NR>1 && !($3 + 0 <= $4 + 0 && $4 + 0 <= $5 + 0) {n++} END {print n + 0}' "$lat")" -eq 0 ]
 VALIDATE_SYSFS="$fake/sys" VALIDATE_LATENCY_READS=3 "$VM" --sensor-latency "$lat" > /dev/null 2>&1
 holds "sensor latency: the number of reads is the one asked for" grep -q "hwmon0/temp1_input,3," "$lat"
+out="$(VALIDATE_SYSFS="$fake/sys" "$VM" --sensor-latency "$lat" 2>&1)"
+holds "sensor latency: a run within the budget leaves no file unmeasured" grep -q 'sensor_files_not_measured=0' <<< "$out"
+out="$(VALIDATE_SYSFS="$fake/sys" VALIDATE_LATENCY_BUDGET_S=0 "$VM" --sensor-latency "$lat" 2>&1)"
+holds "sensor latency: a spent budget measures nothing and says how many it left" grep -q 'sensor_files_not_measured=2' <<< "$out"
+holds "sensor latency: and the report holds the header alone" [ "$(wc -l < "$lat")" -eq 1 ]
 VALIDATE_SYSFS="$WORK/no-sysfs" "$VM" --sensor-latency "$lat" > /dev/null 2>&1; rc=$?
 expect "sensor latency: a machine with no sensor file gives the header alone" 0 $rc "" ""
 holds "sensor latency: and nothing else" [ "$(wc -l < "$lat")" -eq 1 ]

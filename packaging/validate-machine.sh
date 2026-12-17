@@ -62,15 +62,26 @@ soak_hours=0
 # min, median and max in microseconds to $1 (CSV). Back to back, because some devices answer a
 # read only so often (an NVMe temperature at most twice a second on a cloud instance: the first
 # two reads are fast and every later one waits 500 ms), and that shows only in reads that follow
-# one another. A file whose read takes over two seconds is not read again.
+# one another. A file whose read takes over two seconds is not read again. The whole step has a
+# budget (VALIDATE_LATENCY_BUDGET_S, 60 seconds): a machine with many slow files does not turn it
+# into minutes, and the files it did not get to are counted in latency_unmeasured.
+latency_unmeasured=0
 sensor_read_latency() {
-  local out="$1" root="${VALIDATE_SYSFS:-/sys}" reps="${VALIDATE_LATENCY_READS:-8}" f i t0 t1 times n
+  local out="$1" root="${VALIDATE_SYSFS:-/sys}" reps="${VALIDATE_LATENCY_READS:-8}"
+  local budget_ns=$((${VALIDATE_LATENCY_BUDGET_S:-60} * 1000000000))
+  local f i t0 t1 times n begun
+  begun=$(date +%s%N)
+  latency_unmeasured=0
   echo 'file,reads,min_us,median_us,max_us' > "$out"
   for f in "$root"/class/hwmon/hwmon*/temp*_input "$root"/class/hwmon/hwmon*/fan*_input \
     "$root"/class/thermal/thermal_zone*/temp "$root"/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq \
     "$root"/class/powercap/*/energy_uj "$root"/devices/system/edac/mc/mc*/ce_count \
     "$root"/devices/system/edac/mc/mc*/ue_count; do
     [ -r "$f" ] || continue
+    if [ $(($(date +%s%N) - begun)) -ge "$budget_ns" ]; then
+      latency_unmeasured=$((latency_unmeasured + 1))
+      continue
+    fi
     times=""
     for ((i = 0; i < reps; i++)); do
       t0=$(date +%s%N)
@@ -111,6 +122,7 @@ done
 # Only the sensor read times, to a file: what the sensors step does, and what the tests run.
 if [ -n "$latency_only" ]; then
   sensor_read_latency "$latency_only"
+  echo "sensor_files_not_measured=$latency_unmeasured"
   exit 0
 fi
 if [ -z "$binary" ] || [ -z "$label" ] || [ -z "$flavour" ]; then usage; fi
@@ -377,6 +389,7 @@ if [ "$sensor" -eq 1 ]; then
   {
     echo "sensor_slowest_read_ms=$slowest_ms"
     echo "sensor_files_slower_than_50_ms=$slow_files"
+    echo "sensor_files_not_measured=$latency_unmeasured"
   } >> "$env_file"
   {
     echo '$ every hwmon and thermal-zone file the kernel gives a temperature, with its value'

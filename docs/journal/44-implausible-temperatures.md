@@ -74,7 +74,8 @@ exclusion would be for, with the owner's hardware evidence. `docs/safety.md` say
 - `docs/telemetry-sources.md` and `docs/safety.md` say what is and is not a temperature.
 - `validate-machine.sh`: the sensors step first writes `sensors/latency.csv` (every hwmon temperature and fan input, thermal-zone
   temperature, cpufreq, powercap and EDAC count file, read eight times in a row; min, median and max in microseconds; a file
-  slower than two seconds is not read again) and puts `sensor_slowest_read_ms` and `sensor_files_slower_than_50_ms` in
+  slower than two seconds is not read again; the whole step stops measuring after `VALIDATE_LATENCY_BUDGET_S`, 60 seconds, and
+  `sensor_files_not_measured` in `results.env` says how many files it did not get to) and puts `sensor_slowest_read_ms` and `sensor_files_slower_than_50_ms` in
   `results.env`. `--sensor-latency FILE` runs only that, for the tests (`tests/tools/test_validation.sh`). Back to back, because the
   500 ms limit of journal 38 only shows in reads that follow one another.
 
@@ -102,3 +103,8 @@ share, and the key and its meaning do not change (the schema version does not mo
 (`CLOCK_THREAD_CPUTIME_ID` around each round in the rig, beside the wall time already kept per source). It is a new member of
 `observers`, so it waits for the order of the schema changes (another change in review moves the schema to version 4); the rig's
 `SourceCost` can carry it without any other change.
+
+**Decision: the second figure is left out of this change.** The schema moves to version 4 in another change; a new member of
+`observers` rides a later version, when there is hardware evidence that the wall figure misleads in practice. The evidence so far is one
+host type: 0.12 to 0.24 ms of thread CPU time against 480 to 500 ms of wall per round on the cloud instance of journal 38; the relabel
+says what the figure is in the meantime.
