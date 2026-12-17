@@ -75,7 +75,11 @@ class Plant final : public Reporter {
   void run_finished(const RunReport& report) override { reports.push_back(report); }
   void isolation_finished(const RunReport& /*report*/) override {}
 
-  void leave() const {
+  void leave() {
+    if (left) {
+      return;  // A crossing in the tick of the deadline asks twice; the workers leave once.
+    }
+    left = true;
     for (const int fd : {kRecordWrite0, kControlRead0, kRecordWrite1, kControlRead1}) {
       syscalls->worker_releases_end(fd);
     }
@@ -97,6 +101,7 @@ class Plant final : public Reporter {
   std::vector<std::int64_t> elapsed;
   std::vector<RunReport> reports;
   std::size_t stop_frames = 0;
+  bool left = false;
 };
 
 telemetry::Metric celsius(std::string name, telemetry::Scope scope, std::uint32_t index) {
@@ -270,6 +275,34 @@ TEST(OrchestrationTemperatureTest, OfSeveralSensorsTheOneThatCrossesIsNamedAndTh
   EXPECT_EQ(result.value().temperature_stop->celsius, 90.25);
   EXPECT_EQ(run.reporter.plans[0].limits[1].note,
             "stops the run at 85 C; watching thermal.package 0, thermal.core x2");
+}
+
+// --- a sampling interval longer than the ceiling can bear (review of #107, finding 1) -------
+
+TEST(OrchestrationTemperatureTest, ALongSampleIntervalDoesNotBlindTheCeilingToACrossing) {
+  Heated run(kPackage, then(repeated(1, {reads(45)}), repeated(1, {reads(95)})));
+  run.options.sample_interval_ns = 60'000 * kMs;  // `--sample-interval 60s`
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  const TemperatureStop& stop = *result.value().temperature_stop;
+  EXPECT_EQ(stop.cause, StopCause::kReached);
+  EXPECT_EQ(stop.celsius, 95.0);
+  EXPECT_LT(stop.at_ns, 3000 * kMs) << "seen well before the deadline at 5 s";
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
+}
+
+TEST(OrchestrationTemperatureTest, ALongSampleIntervalDoesNotHideTheLossOfEverySensor) {
+  Heated run(kPackage, then(repeated(1, {reads(60)}), repeated(1, {gone()})));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_blind_after_ns = 50 * kMs;
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  EXPECT_EQ(result.value().temperature_stop->cause, StopCause::kUnwatched);
+  EXPECT_LT(result.value().temperature_stop->at_ns, 3000 * kMs)
+      << "seen well before the deadline at 5 s";
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
 }
 
 // --- a source that drops out mid-run, and no sensor at all -------------------------------

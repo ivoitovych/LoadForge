@@ -9,12 +9,14 @@
 
 #include <csignal>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "controller/isolate.hpp"
 #include "controller/report.hpp"
 #include "controller/rerun.hpp"
 #include "controller/supervision.hpp"
+#include "controller/temperature.hpp"
 #include "unit/controller/consumer_models.hpp"
 #include "unit/controller/machine_tree.hpp"
 
@@ -194,6 +196,50 @@ TEST(FinishRun, ARerunWhoseExecFailedHereMustExitWithItsCodeBeforeAnythingIsRepo
   controller::RunReport report = one_wrong_result();
   EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter), 126);
   EXPECT_EQ(reporter.isolations, 0) << "this process is a failed child, not the controller";
+}
+
+// --- a run that was ended early is not followed by fresh load (review of #107, finding 2) ---
+
+controller::TemperatureStop a_stop() {
+  controller::TemperatureStop stop;
+  stop.sensor = "thermal.package 0 (hwmon:coretemp)";
+  stop.celsius = 93.0;
+  stop.ceiling_c = 90;
+  return stop;
+}
+
+TEST(FinishRun, AWrongResultFollowedByTheCeilingIsNotRepeatedAndKeepsItsCode) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  report.temperature_stop = a_stop();
+  EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+            kExitWrongResult);
+  EXPECT_EQ(rerunner.asked, 0) << "no fresh load after the machine reached its ceiling";
+  EXPECT_FALSE(report.workers[0].findings[0].isolation.has_value());
+  EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"), std::string::npos);
+  EXPECT_EQ(reporter.isolations, 1) << "the reporter still says why";
+}
+
+TEST(FinishRun, AWrongResultFollowedByASignalIsNotRepeatedAndKeepsItsCode) {
+  for (const int signal : {SIGINT, SIGTERM}) {
+    const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+    const topology::Snapshot machine = tree.accepted();
+    controller_testing::ModelIsolator isolator;
+    Rerunner rerunner;
+    Counting reporter;
+    controller::RunReport report = one_wrong_result();
+    report.stop_signal = signal;
+    EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+              kExitWrongResult);
+    EXPECT_EQ(rerunner.asked, 0) << "an operator who asked the run to stop gets no new load";
+    EXPECT_FALSE(report.workers[0].findings[0].isolation.has_value());
+    EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"),
+              std::string::npos);
+  }
 }
 
 TEST(ToRunResult, OneWorkloadResultPerVerifyingWorkerAndOneWorkerResultPerWorker) {

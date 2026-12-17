@@ -25,6 +25,9 @@
 #include "main/telemetry_rig.hpp"
 #include "support/fake_syscalls.hpp"
 #include "unit/controller/machine_tree.hpp"
+#include "verification/record.hpp"
+#include "worker/frames.hpp"
+#include "worker/ipc/record.hpp"
 #include "workloads/registry/registry.hpp"
 
 namespace loadforge::cli {
@@ -36,6 +39,7 @@ using explore::TrialFault;
 
 constexpr std::int64_t kMs = 1'000'000;
 constexpr int kClockMonotonic = 1;
+constexpr int kRecordRead0 = 200;
 
 bool contains(const std::string& text, const std::string& part) {
   return text.find(part) != std::string::npos;
@@ -856,16 +860,39 @@ class HeatingSource final : public telemetry::Source {
     ++reads_;
     out.emplace_back(telemetry::Gauge{reads_ == 1 ? 55.0 : 70.0});
     if (reads_ == 2 && machine != nullptr) {
+      if (!frame.empty()) {
+        machine->deliver_to_pipe(kRecordRead0, frame);
+      }
       machine->script_nonblocking_reaps({{platform::Reaped{1001, 0}, 0}});
     }
   }
   static testing::FakeSyscalls* machine;
+  /// A frame the worker had sent when the machine got hot, if a test says so.
+  static std::string frame;
 
  private:
   int reads_ = 0;
 };
 
 testing::FakeSyscalls* HeatingSource::machine = nullptr;
+std::string HeatingSource::frame;
+
+/// What a verified worker sends when a unit of `workload` came out wrong.
+std::string a_wrong_result_frame(const std::string& workload) {
+  verification::ExactBitCorruption record;
+  record.provenance.workload = workload;
+  record.provenance.iteration = 3;
+  record.provenance.logical_cpu = 0;
+  record.check = "decoded output against input";
+  auto encoded = ipc::encode(verification::kErrorRecordFrameType,
+                                     verification::encode(verification::ErrorRecord{record}));
+  EXPECT_TRUE(encoded.has_value());
+  std::string text;
+  for (const std::byte byte : encoded.value()) {
+    text.push_back(static_cast<char>(std::to_integer<unsigned char>(byte)));
+  }
+  return text;
+}
 
 std::vector<std::unique_ptr<telemetry::Source>> heating(platform::Syscalls& /*s*/,
                                                         platform::FileSystem& /*f*/,
@@ -936,6 +963,25 @@ TEST(TrialRunnerCeiling, ATrialTheCeilingEndsHasNoScoreAndStopsTheSearchWithTheR
                        "the trial was ended by the temperature ceiling: level.reading 0 (test) "
                        "read 70.0 C, at or above the ceiling of 70 C, "))
       << outcome.error().detail;
+}
+
+TEST(TrialRunnerCeiling, AWrongResultFoundBeforeTheCeilingEndedTheTrialIsNotLost) {
+  Machine machine;
+  machine.options.max_temperature_c = 70;
+  machine.options.sources = heating;
+  machine.syscalls.script_forks({{1001, 0}});
+  HeatingSource::machine = &machine.syscalls;
+  HeatingSource::frame = a_wrong_result_frame("sort");
+  auto runner = machine.runner();
+  ASSERT_NE(runner, nullptr);
+  Candidate candidate = a_candidate();
+  candidate.duration_ns = 5000 * kMs;
+  const auto outcome = runner->run(candidate);
+  HeatingSource::machine = nullptr;
+  HeatingSource::frame.clear();
+  ASSERT_FALSE(outcome.has_value()) << "no score, and no candidate after it";
+  EXPECT_EQ(outcome.error().fault, TrialFault::kRun);
+  EXPECT_TRUE(contains(outcome.error().detail, "1 wrong result(s)")) << outcome.error().detail;
 }
 
 // --- a signal asks for the end -------------------------------------------------------------------
