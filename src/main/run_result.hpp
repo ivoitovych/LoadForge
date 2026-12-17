@@ -18,6 +18,7 @@
 #include "controller/results/fingerprint.hpp"
 #include "controller/results/result.hpp"
 #include "core/result.hpp"
+#include "main/telemetry_rig.hpp"
 #include "statistics/signature.hpp"
 #include "telemetry/source.hpp"
 #include "telemetry/timeline.hpp"
@@ -75,7 +76,15 @@ struct PhaseDelta {
                                        const controller::RunReport& report,
                                        const telemetry::TimelineView& timeline,
                                        const statistics::Summarizer& summarizer,
-                                       const std::vector<results::FingerprintGap>& gaps);
+                                       const std::vector<results::FingerprintGap>& gaps,
+                                       const std::vector<SourceCost>& costs = {});
+
+/// The sources whose longest read took more than half the sample interval, one
+/// line each: the source, the longest and the mean read, and what that does. A
+/// round reads its sources one after another in the controller's own loop, so a
+/// source that waits on a device holds up every tick by as long as it waits.
+[[nodiscard]] std::string slow_source_lines(const std::vector<SourceCost>& costs,
+                                            std::int64_t interval_ns);
 
 /// The result of a run. kWindow from the summarizer is the only fault: a
 /// window the sampler's own rounds make non-empty, so it means the sampler
