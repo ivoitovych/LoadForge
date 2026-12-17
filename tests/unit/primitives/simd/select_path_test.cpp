@@ -47,6 +47,13 @@ TEST(SelectPathTest, ARequestOutsideTheEnumerationIsNotCompiled) {
   EXPECT_NE(chosen.error().detail.find("unrecognised ISA path"), std::string::npos);
 }
 
+TEST(SelectPathTest, TheFirstValueOutsideTheEnumerationIsInNoSet) {
+  const auto first_outside = static_cast<IsaPath>(kIsaPathCount);
+  EXPECT_TRUE(IsaSet{}.with(first_outside).empty());
+  EXPECT_TRUE(IsaSet{first_outside}.empty());
+  EXPECT_FALSE(IsaSet{IsaPath::kScalar}.with(first_outside).contains(first_outside));
+}
+
 TEST(SelectPathTest, EveryPairOfSetsChoosesTheWidestInTheIntersectionOrScalar) {
   const IsaPath all[] = {IsaPath::kScalar, IsaPath::kAvx2, IsaPath::kAvx512, IsaPath::kNeon};
   for (unsigned supported_bits = 0; supported_bits < 16; ++supported_bits) {
