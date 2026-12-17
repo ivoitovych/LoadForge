@@ -310,7 +310,7 @@ gates locally:
 | Static build | `cmake --preset static && cmake --build --preset static` |
 | Tooling tests | `tests/tools/test_tooling.sh` |
 | Shell and Python | `shellcheck --severity=warning tools/*.sh tools/lib/*.sh tests/tools/*.sh packaging/*.sh`; `ruff check tools/` and `ruff format --diff tools/` (ruff 0.15.8, the version `ci.yml` pins) |
-| Format and tidy | `clang-format-18 --dry-run --Werror` over `src` and `tests`; `clang-tidy` over `src` |
+| Format and tidy | `clang-format-18 --dry-run --Werror` over `src` and `tests`; `clang-tidy-18` over `src` and `tests` (`ci.yml`, the clang-tidy job); the weekly mutation sweep (`mutation.yml`) and the packaging build (`release.yml`) run only in CI |
 
 Build trees are 1 to 2 GB each: delete the ones you are done with.
 

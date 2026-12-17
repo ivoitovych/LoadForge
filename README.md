@@ -18,7 +18,7 @@ power, temperature, frequency, throttling, bandwidth — on a single common time
 | **Phase** | Everything through M6 is on `main`. M7 (this document set, packaging, the release workflow and the hardware-validation checklist) is built; its exit criterion, validation on real x86-64 and ARM64 machines and on live media, needs the owner's hardware and is not yet met. The queue is [`docs/ROADMAP.md`](docs/ROADMAP.md) |
 | **Version** | The binary reports `0.0.0-m2` until the release commit sets the version; a release tag must equal what `loadforge --version` prints |
 | **Commands** | `stress` (eleven verified workloads and two scheduled runs), `explore` (worst-case search), `journal`, `selftest` (check this build on this machine before a long run), `--check-config`, `--version`, `--help`, `--selftest-digest` |
-| **Tests** | 100% line, branch and function coverage with zero exclusions, gated in CI; a per-module test-obligation ledger, also gated; mutation testing, weekly |
+| **Tests** | 100% line, branch and function coverage with zero exclusions, gated in CI; a per-module test-obligation ledger, also gated; mutation testing, weekly (the sweep has failed on every scheduled run since 2026-10-26; the work is in [`docs/ROADMAP.md`](docs/ROADMAP.md)) |
 | **Known gaps** | The temperature ceiling is yours to set and has no default: a run without one is not stopped for heat ([`docs/safety.md`](docs/safety.md) §1). An uncorrected hardware error is a finding, not an automatic stop. No `benchmark` mode. No outside reviewer has seen the whole tree |
 
 | Document | What it is |
