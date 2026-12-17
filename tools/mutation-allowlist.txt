@@ -12,4 +12,116 @@
 # one whose mutant no longer survives -- fails the build: an allowlist that
 # outlives its mutant is a permission nobody reviewed.
 #
-# Empty. Any surviving mutant currently fails the build.
+
+# `at + kSlices <= size` becomes `at - kSlices <= size`. `at` and kSlices are size_t, so for at =
+# 0 the left side wraps to 2^64 - 8, which is above any size, the eight-byte loop never starts,
+# and the whole input goes through the byte-at-a-time loop below it. That loop is the same CRC
+# step on one byte, so the returned value is the same for every input; only the speed differs. No
+# test can observe speed (it is machine noise), and the value is already asserted against xz's for
+# 19 inputs.
+src/verification/checksum/crc64.cpp:50:13:cxx_add_to_sub
+
+# `at + kSlices <= size` becomes `at + kSlices < size`. The two differ only when exactly eight
+# bytes remain, which the original takes in the eight-byte loop and the mutant leaves to the byte-
+# at-a-time loop. Both compute the CRC step over the same eight bytes, so the result is the same;
+# only the speed differs.
+src/verification/checksum/crc64.cpp:50:23:cxx_le_to_lt
+
+# `candidate < 2` becomes `candidate <= 2`. Candidate 2 can only pair with copies after it, and
+# there are none (kCopies is 3; the inner loop starts at candidate + 1 = 3 and does not run), so
+# the extra pass changes nothing. A pair of verified, equal copies always includes copy 0 or copy
+# 1, as the comment above the loop says.
+src/verification/integrity/control_state.cpp:165:45:cxx_lt_to_le
+
+# `byte < 8` becomes `byte <= 8` in encode(). The extra pass stores the word shifted by 64 into
+# bytes[index * 8 + 8], the first byte of the next word (or, for the last word, of the CRC at
+# offset 48, inside the 52 byte copy). The next word's own pass, or the CRC loop after the words,
+# writes that byte afterwards, and the CRC is taken over the first 48 bytes only, before the stray
+# byte could matter. The encoded copy is the same for every input.
+src/verification/integrity/control_state.cpp:34:37:cxx_lt_to_le
+
+# `text.size() > kMaxTextBytes` becomes `>=`. They differ only at size == kMaxTextBytes, where
+# resize(kMaxTextBytes) is the identity, so the returned text is the same.
+src/verification/integrity/slice_runner.cpp:57:19:cxx_gt_to_ge
+
+# `origin.row >= kSteps ? origin.row - kSteps : 0` becomes `>`. They differ only at origin.row ==
+# kSteps, where the first arm is 8 - 8 = 0 and the second arm is 0: the same value.
+src/verification/oracle/stencil/stencil_oracle.cpp:55:44:cxx_ge_to_gt
+
+# `origin.column >= kSteps ? origin.column - kSteps : 0` becomes `>`. They differ only at
+# origin.column == kSteps, where the first arm is 8 - 8 = 0 and the second arm is 0: the same
+# value.
+src/verification/oracle/stencil/stencil_oracle.cpp:56:50:cxx_ge_to_gt
+
+# `r < rows` becomes `r <= rows` in the sweep. The extra row is the padding row below the window;
+# the sweep computes a value there, which later sweeps read as the neighbour of the last row. The
+# window is grown by kSteps = 8 on each side so that an error born at its edge travels one cell
+# per sweep and has not reached the 16 x 16 checked region after eight (the comment on the buffers
+# says so). A value in the padding is such an error: it reaches the last row after sweep 2 and row
+# rows - 8 after sweep 9, and the region ends at row rows - 9 at the latest. Where the window is
+# cut by the grid's edge the padding row is outside the grid and is_ring() holds, so the cell is
+# copied, not computed. The checked cells are bit-identical.
+src/verification/oracle/stencil/stencil_oracle.cpp:78:31:cxx_lt_to_le
+
+# `c < columns` becomes `c <= columns` in the sweep: the column counterpart of the entry for line
+# 78, by the same derivation (the padding column is one cell beyond the window, an error from it
+# needs eight more sweeps than there are to reach the region).
+src/verification/oracle/stencil/stencil_oracle.cpp:79:33:cxx_lt_to_le
+
+# `ra >= rb || isnan(ra) ? ra : rb` becomes `ra > rb || ...`. ra and rb are both fabs() values;
+# they differ only when ra == rb, and then the arm taken, ra or rb, is the same number.
+src/verification/oracle/fft/fft_oracle.cpp:44:14:cxx_ge_to_gt
+
+# `!(tolerance <= max())` becomes `!(tolerance < max())`. They differ only at tolerance == max(),
+# where the original returns max(tolerance, kMinTolerance) = max() and the mutant returns max():
+# the same value.
+src/verification/oracle/sparse/sparse_oracle.cpp:115:19:cxx_le_to_lt
+
+# `next < start || next - start != expected.count` becomes `next <= start || ...`. They differ
+# only at next == start, where the original goes on to `0 != expected.count`. Every row has the
+# diagonal among its entries (row_columns always stores `row`), so count >= 1, that is true, and
+# both return the same NotChecked.
+src/verification/oracle/sparse/sparse_oracle.cpp:41:14:cxx_lt_to_le
+
+# `row < kRows` becomes `<=` in the right-hand side norm. The extra pass reads rhs[kRows], which
+# is the first eight bytes of the column array that follows the right-hand side in the input. The
+# structure loop before it has already required every stored column to equal the fixed
+# structure's, so those bytes are columns 0 and offsets[0] (below 2^14): the double with low word
+# 0 and high word offsets[0], whose exponent field is 0, a denormal below 1. Its fabs passes the
+# `<= 1` test and its square underflows to 0, so `squares` is unchanged.
+src/verification/oracle/sparse/sparse_oracle.cpp:63:33:cxx_lt_to_le
+
+# `m < kSampledBatches` becomes `<=`. The extra pass is m = 4, and sampled_batch(index, 4) =
+# (index + 4 * 16) % 64 = index = sampled_batch(index, 0): the pass checks batch 0's again, with
+# the same inputs. If that batch failed, worst already holds it (it is the same batch, so not
+# smaller); if not, it fails no more now. The verdict is the same.
+src/verification/oracle/monte_carlo/monte_carlo_oracle.cpp:51:31:cxx_lt_to_le
+
+# `batch < worst->batch` becomes `<=`. The four sampled batches of a unit are index + 16 m mod 64,
+# distinct, so the comparison is never between a batch and itself, and the two operators agree on
+# every pair that is compared.
+src/verification/oracle/monte_carlo/monte_carlo_oracle.cpp:59:68:cxx_lt_to_le
+
+# `std::abs(sum) >= std::abs(term)` becomes `>`. They differ only at |sum| == |term|. Then sum ==
+# term gives next = 2 sum exactly and both arms are (sum - next) + term = 0 = (term - next) + sum,
+# and sum == -term gives next = 0 and both arms are 0 as well: the same compensation.
+src/verification/oracle/monte_carlo/monte_carlo_oracle.cpp:84:35:cxx_ge_to_gt
+
+# `t > 0.0` becomes `t >= 0.0`. They differ only at t == 0, where w = 0 and every term is +-0, so
+# fx, fy, fz are each increased by +-0 from a start of +0.0 and stay +0.0, and the absolute sums
+# by fabs(+-0) = +0. The force and the sums are the same.
+src/verification/oracle/particles/particles_oracle.cpp:86:11:cxx_gt_to_ge
+
+# `edge < kEdges` becomes `<=` in the decoding of heads. The extra pass reads the word at index
+# kEdges, the source vertex, and stores it in heads[kEdges], which is the first element of
+# scratch.distance, the member that follows. breadth_first() starts by filling the whole of
+# distance, before anything reads it, and reads heads only below kEdges. Nothing is observable.
+src/verification/oracle/graph/graph_oracle.cpp:155:35:cxx_lt_to_le
+
+# `vertex < kVertices` becomes `<=` in the rank update. The extra pass writes next[kVertices],
+# which is the first element of the array after the one `next` is (rank_odd after rank_even,
+# accumulators after rank_odd). That element is rank_odd[0], the previous iteration's value, which
+# has been read for the last time by the edge loop above, or accumulators[0], which the next
+# iteration zeroes before use. The returned ranks, the first kVertices elements of the last
+# iteration's array, are unchanged.
+src/verification/oracle/graph/graph_oracle.cpp:86:41:cxx_lt_to_le
