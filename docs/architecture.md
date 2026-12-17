@@ -85,8 +85,8 @@ kills the worker's group, so nothing a worker forked outlives it (`JOURNAL.md` �
    finds the allowance for unread sensors spent without a round to say so ends the run too.
 8. **Stop** at the deadline, when the temperature ceiling is reached, or when `SIGINT` or
    `SIGTERM` arrives: a stop request on
-   the control pipe, then `SIGTERM`, then `SIGKILL`, each after its grace
-   (`docs/safety.md` §2). It then reaps every worker and
+   the control pipe, then `SIGTERM`, then `SIGKILL`, each after its grace (the first is
+   shorter for a stop the ceiling asked for, `Grace::emergency_stop_ns`; `docs/safety.md` §2). It then reaps every worker and
    takes a last telemetry round. The two signals are caught for the run only
    (`src/controller/stop_signals`): the handler writes the signal's number to a pipe that the
    tick's poll waits on with the workers' record pipes, so the controller learns of a Ctrl-C

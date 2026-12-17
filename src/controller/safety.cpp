@@ -38,6 +38,13 @@ std::string_view describe(StopStep step) noexcept {
   return "unrecognised stop step";
 }
 
+std::int64_t first_grace_ns(const Grace& grace, StopReason reason) noexcept {
+  if (reason == StopReason::kCeiling) {
+    return std::min(grace.stop_ns, grace.emergency_stop_ns);
+  }
+  return grace.stop_ns;
+}
+
 std::optional<int> escalation_due(StopStep step, std::int64_t since_ns, std::int64_t now_ns,
                                   const Grace& grace) noexcept {
   const std::int64_t waited_ns = now_ns - since_ns;

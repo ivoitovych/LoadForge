@@ -295,6 +295,36 @@ TEST(OrchestrationStopSignalTest, ASignalWhileTheWorkersDoNotLeaveIsEscalatedByT
   EXPECT_FALSE(result.value().stop_forced) << "the grace, not the user, ended them";
 }
 
+TEST(OrchestrationStopSignalTest, ASignalGivesTheWorkersTheRunsGraceNotTheEmergencyOne) {
+  Interrupted run;
+  run.options.grace = Grace{300 * kMs, 20 * kMs, 20 * kMs};
+  run.reporter.on_event = [&run](const std::string& line) {
+    if (starts_with(line, "spawned")) {
+      EXPECT_TRUE(run.syscalls.raise_diverted(SIGINT));
+    }
+    if (starts_with(line, "worker 1: sent signal 9")) {
+      run.reporter.leave();
+    }
+  };
+
+  auto result = run.go();
+
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  std::int64_t asked = -1;
+  std::int64_t terminated = -1;
+  for (std::size_t at = 0; at < run.reporter.events.size(); ++at) {
+    if (asked < 0 && starts_with(run.reporter.events[at], "SIGINT received")) {
+      asked = run.reporter.elapsed[at];
+    }
+    if (terminated < 0 && starts_with(run.reporter.events[at], "worker 0: sent signal 15")) {
+      terminated = run.reporter.elapsed[at];
+    }
+  }
+  ASSERT_GE(asked, 0);
+  EXPECT_GE(terminated - asked, 300 * kMs) << "the emergency grace is for the ceiling only";
+  EXPECT_LT(terminated - asked, 300 * kMs + 5 * 10 * kMs);
+}
+
 TEST(OrchestrationStopSignalTest, ASecondSignalKillsTheWorkersAtOnceWithoutTheirGrace) {
   Interrupted run;
   run.reporter.on_event = [&run](const std::string& line) {

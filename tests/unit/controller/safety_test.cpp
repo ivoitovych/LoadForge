@@ -40,6 +40,18 @@ Config base_config() {
   return config;
 }
 
+TEST(FirstGraceTest, OnlyACeilingStopGetsTheShorterOfTheTwoGraces) {
+  const Grace grace{10'000 * kMs, 1000 * kMs, 2000 * kMs};
+  EXPECT_EQ(first_grace_ns(grace, StopReason::kDeadline), 10'000 * kMs);
+  EXPECT_EQ(first_grace_ns(grace, StopReason::kSignal), 10'000 * kMs);
+  EXPECT_EQ(first_grace_ns(grace, StopReason::kCeiling), 2000 * kMs);
+  const Grace short_run{1000 * kMs, 1000 * kMs, 2000 * kMs};
+  EXPECT_EQ(first_grace_ns(short_run, StopReason::kCeiling), 1000 * kMs)
+      << "never longer than the run's own";
+  EXPECT_EQ(Grace{}.emergency_stop_ns, kDefaultEmergencyStopNs);
+  EXPECT_EQ(kDefaultEmergencyStopNs, 2000 * kMs);
+}
+
 TEST(EscalationTest, EveryStepHasWordsAndEachGraceIsStrict) {
   EXPECT_EQ(describe(StopStep::kNone), "running");
   EXPECT_EQ(describe(StopStep::kRequested), "stop requested");
@@ -63,6 +75,7 @@ TEST(EscalationTest, EveryStepHasWordsAndEachGraceIsStrict) {
   EXPECT_EQ(grace, (Grace{100 * kMs, 50 * kMs}));
   EXPECT_NE(grace, (Grace{1, 50 * kMs}));
   EXPECT_NE(grace, (Grace{100 * kMs, 1}));
+  EXPECT_NE(grace, (Grace{100 * kMs, 50 * kMs, 1}));
 }
 
 TEST(LimitsTest, TheDurationIsAlwaysEnforcedAndTheOthersSayWhatTheyAre) {

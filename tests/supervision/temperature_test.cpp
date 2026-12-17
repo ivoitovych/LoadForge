@@ -198,6 +198,36 @@ TEST(TemperatureSupervision, ASensorThatCrossesTheCeilingMidRunStopsTheRealWorke
   EXPECT_TRUE(reporter.limits[1].enforced);
 }
 
+TEST(TemperatureSupervision,
+     WorkersThatIgnoreTheStopAreGoneAnEmergencyGraceAndAKillGraceAfterTheCrossing) {
+  // Fake workers that ignore the stop and SIGTERM: the run's own grace is minutes, so a run that
+  // took it would not end within the bound. The ceiling's is 600 ms, and the kill grace 400 ms.
+  ASSERT_EQ(::setenv("LOADFORGE_FAKE_WORKER", "*=ignore-term", 1), 0);
+  const FakeMachine machine;
+  Ceiling run(machine);
+  run.options.executable = LOADFORGE_FAKE_WORKER;
+  run.options.grace = Grace{120'000 * kMs, 400 * kMs, 600 * kMs};
+  run.options.stale_after_ns = 120'000 * kMs;
+  Heating reporter(machine, std::chrono::milliseconds{700}, false);
+  Controller controller(run.syscalls, reporter);
+  const auto started = std::chrono::steady_clock::now();
+  auto report = controller.run(run.config, run.options);
+  const auto took = std::chrono::steady_clock::now() - started;
+  ::unsetenv("LOADFORGE_FAKE_WORKER");
+  ASSERT_TRUE(report.has_value()) << describe(report.error());
+
+  ASSERT_TRUE(report.value().temperature_stop.has_value());
+  // From the crossing: the controller's look (a tick and a round), 600 ms, 400 ms, a tick to
+  // reap. The 700 ms before it and the start are the test's own.
+  EXPECT_LT(took, std::chrono::seconds{15}) << "the emergency grace, not the run's two minutes";
+  for (const WorkerReport& worker : report.value().workers) {
+    EXPECT_EQ(worker.termination.substr(0, 9), "killed by") << worker.termination;
+    EXPECT_EQ(worker.stop, "SIGKILL sent");
+    EXPECT_TRUE(gone(worker.pid));
+  }
+  EXPECT_FALSE(all_clean(report.value())) << "killed mid-unit: the fate says so, and 7 outranks it";
+}
+
 TEST(TemperatureSupervision, ARunBelowTheCeilingRunsToItsDeadlineWithTheCeilingWatching) {
   const FakeMachine machine;
   Ceiling run(machine);

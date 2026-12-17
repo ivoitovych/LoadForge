@@ -34,7 +34,9 @@ work continues.
   publish the draft the `release` workflow makes (`packaging/README.md`). The workflow has never run
   on a tag or by dispatch, and the credential used here cannot dispatch it.
 - **Five questions left for the owner on 2026-10-23.** A shorter first grace for a stop by the
-  temperature ceiling or a signal (34a D6, 34b D3); a run-level `ended_by` in the result schema
+  temperature ceiling or a signal (34a D6, 34b D3; this change gives the ceiling 2 s and leaves
+  the signal's at the run's own, with the number to be settled by the stop latency measured on the
+  owner's machines, `docs/journal/43-stop-during-isolation.md` Part B); a run-level `ended_by` in the result schema
   (34a D8); whether a stopped run's verdict should be `incomplete` and not `clean` (today it prints
   `verdict: clean` and exits 7 or 130); whether `selftest` should read the cache-line size and not
   assume 64 (34e); whether real machines need a per-sensor exclusion for the ceiling (34a D2). Item 43

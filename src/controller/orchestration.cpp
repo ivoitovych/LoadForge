@@ -232,6 +232,7 @@ struct Tracked {
   std::size_t slot = 0;
   std::unique_ptr<ipc::RecordSource> source;
   std::int64_t step_since_ns = 0;
+  std::int64_t first_grace_ns = 0;  ///< Of the request: until SIGTERM, for the cause that asked.
   std::uint64_t progress = 0;
   std::int64_t progress_changed_ns = 0;
   std::int64_t launched_ns = 0;   ///< The controller's clock when this worker was forked.
@@ -305,7 +306,8 @@ class Run {
   [[nodiscard]] core::Result<std::optional<int>, ControllerError> spawn();
   [[nodiscard]] core::Result<core::Ok, ControllerError> tick();
   void beat(const platform::TimePoint& now);
-  [[nodiscard]] core::Result<core::Ok, ControllerError> request_stop(std::int64_t now_ns);
+  [[nodiscard]] core::Result<core::Ok, ControllerError> request_stop(std::int64_t now_ns,
+                                                                     StopReason reason);
   /// Sends one message to a worker (worker/control.hpp). A worker already
   /// reaped, or whose pipe has no reader any more (EPIPE), is not an error:
   /// its death is reported like any other.
@@ -685,7 +687,8 @@ core::Result<core::Ok, ControllerError> Run::tick() {
     // deadline then belongs to "run" and what follows to "stop".
     take_round(now.value().running_ns, true);
     mark_phase("stop", now.value().running_ns);
-    if (auto requested = request_stop(now.value().running_ns); !requested.has_value()) {
+    if (auto requested = request_stop(now.value().running_ns, StopReason::kDeadline);
+        !requested.has_value()) {
       return requested;
     }
     reporter_->event(elapsed_ns, "deadline reached: stop requested");
@@ -715,7 +718,7 @@ core::Result<core::Ok, ControllerError> Run::tick() {
   return reap(elapsed_ns);
 }
 
-core::Result<core::Ok, ControllerError> Run::request_stop(std::int64_t now_ns) {
+core::Result<core::Ok, ControllerError> Run::request_stop(std::int64_t now_ns, StopReason reason) {
   stop_requested_ = true;
   for (Tracked& worker : workers_) {
     if (worker.reaped || worker.step != StopStep::kNone) {
@@ -727,6 +730,7 @@ core::Result<core::Ok, ControllerError> Run::request_stop(std::int64_t now_ns) {
     }
     worker.step = StopStep::kRequested;
     worker.step_since_ns = now_ns;
+    worker.first_grace_ns = loadforge::controller::first_grace_ns(options_->grace, reason);
   }
   return core::Ok{};
 }
@@ -929,8 +933,9 @@ core::Result<core::Ok, ControllerError> Run::watch(Tracked& worker,
   if (stale && (worker.step == StopStep::kNone || worker.step == StopStep::kRequested)) {
     return send(worker, SIGTERM, now.running_ns, true);
   }
-  if (const auto due =
-          escalation_due(worker.step, worker.step_since_ns, now.running_ns, options_->grace);
+  Grace grace = options_->grace;
+  grace.stop_ns = worker.first_grace_ns;
+  if (const auto due = escalation_due(worker.step, worker.step_since_ns, now.running_ns, grace);
       due.has_value()) {
     return send(worker, *due, now.running_ns, worker.evidence.stale_when_signalled);
   }
@@ -1045,7 +1050,7 @@ core::Result<core::Ok, ControllerError> Run::stop_for_signal(int signal) {
     }
     if (!stop_requested_) {
       mark_phase("stop", now_ns);
-      if (auto requested = request_stop(now_ns); !requested.has_value()) {
+      if (auto requested = request_stop(now_ns, StopReason::kSignal); !requested.has_value()) {
         return requested;
       }
     }
@@ -1434,8 +1439,16 @@ core::Result<core::Ok, ControllerError> Run::stop_for_temperature(const Temperat
   temperature_stop_ = stop;
   if (!stop_requested_) {
     mark_phase("stop", now_ns);
-    if (auto requested = request_stop(now_ns); !requested.has_value()) {
+    if (auto requested = request_stop(now_ns, StopReason::kCeiling); !requested.has_value()) {
       return requested;
+    }
+  }
+  // A stop the deadline or a signal asked for first is still waiting on its workers: the
+  // machine is at its ceiling now, so what is left of that grace is the emergency one.
+  const std::int64_t emergency_ns = first_grace_ns(options_->grace, StopReason::kCeiling);
+  for (Tracked& worker : workers_) {
+    if (worker.step == StopStep::kRequested) {
+      worker.first_grace_ns = std::min(worker.first_grace_ns, emergency_ns);
     }
   }
   std::string line = "temperature ceiling: ";

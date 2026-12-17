@@ -506,6 +506,101 @@ TEST(OrchestrationTemperatureTest, ACeilingWithNothingToReadWithRefusesToo) {
   }
 }
 
+// --- how long a worker that does not answer the stop is given ------------------------------
+
+/// When, into the run, the first event that starts with `prefix` was told; -1 when none was.
+std::int64_t when(const Plant& reporter, std::string_view prefix) {
+  for (std::size_t at = 0; at < reporter.events.size(); ++at) {
+    if (starts_with(reporter.events[at], prefix)) {
+      return reporter.elapsed[at];
+    }
+  }
+  return -1;
+}
+
+/// Workers that never answer the stop and leave only when killed.
+void never_answer(Heated& run) {
+  run.reporter.leave_when = [](std::string_view line) { return line == "worker 1: sent signal 9"; };
+}
+
+TEST(OrchestrationTemperatureTest, ACeilingStopGivesTheWorkersTheEmergencyGraceNotTheRunsOwn) {
+  Heated run(kPackage, then(repeated(2, {reads(60)}), repeated(1, {reads(95)})));
+  run.options.grace = Grace{10'000 * kMs, 40 * kMs, 200 * kMs};
+  never_answer(run);
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  const std::int64_t asked = when(run.reporter, "temperature ceiling");
+  const std::int64_t terminated = when(run.reporter, "worker 0: sent signal 15");
+  const std::int64_t killed = when(run.reporter, "worker 0: sent signal 9");
+  ASSERT_GE(asked, 0);
+  ASSERT_GE(terminated, 0);
+  EXPECT_GE(terminated - asked, 200 * kMs) << "not before the emergency grace has elapsed";
+  EXPECT_LT(terminated - asked, 200 * kMs + 3 * 10 * kMs) << "and not the run's 10 s";
+  // The worst case from the request to the last SIGKILL: the grace, the kill grace, and a tick
+  // for each of the two looks.
+  EXPECT_LE(killed - asked, 200 * kMs + 40 * kMs + 3 * 10 * kMs);
+}
+
+TEST(OrchestrationTemperatureTest, AnEmergencyGraceLongerThanTheRunsOwnShortensNothing) {
+  Heated run(kPackage, then(repeated(2, {reads(60)}), repeated(1, {reads(95)})));
+  run.options.grace = Grace{100 * kMs, 40 * kMs, 5000 * kMs};
+  never_answer(run);
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  const std::int64_t asked = when(run.reporter, "temperature ceiling");
+  const std::int64_t terminated = when(run.reporter, "worker 0: sent signal 15");
+  EXPECT_GE(terminated - asked, 100 * kMs);
+  EXPECT_LT(terminated - asked, 100 * kMs + 3 * 10 * kMs) << "the shorter of the two";
+}
+
+TEST(OrchestrationTemperatureTest, TheDeadlinesStopKeepsTheRunsGraceWhateverTheEmergencyOne) {
+  Heated run(kPackage, repeated(1, {reads(60)}));
+  run.config.run.duration = core::Duration{50};
+  run.options.grace = Grace{300 * kMs, 40 * kMs, 20 * kMs};
+  never_answer(run);
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  EXPECT_FALSE(result.value().temperature_stop.has_value());
+  const std::int64_t asked = when(run.reporter, "deadline reached");
+  const std::int64_t terminated = when(run.reporter, "worker 0: sent signal 15");
+  ASSERT_GE(asked, 0);
+  EXPECT_GE(terminated - asked, 300 * kMs) << "the emergency grace is for the ceiling only";
+  EXPECT_LT(terminated - asked, 300 * kMs + 3 * 10 * kMs);
+  const std::int64_t killed = when(run.reporter, "worker 0: sent signal 9");
+  EXPECT_LE(killed - asked, 300 * kMs + 40 * kMs + 3 * 10 * kMs);
+}
+
+TEST(OrchestrationTemperatureTest, ACrossingWhileTheDeadlinesGraceIsRunningShortensWhatIsLeftOfIt) {
+  Heated run(kPackage, then(repeated(10, {reads(60)}), repeated(1, {reads(97)})));
+  run.config.run.duration = core::Duration{50};
+  run.options.grace = Grace{10'000 * kMs, 40 * kMs, 150 * kMs};
+  never_answer(run);
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  const std::int64_t crossed = when(run.reporter, "temperature ceiling");
+  const std::int64_t terminated = when(run.reporter, "worker 0: sent signal 15");
+  ASSERT_GE(crossed, 0);
+  EXPECT_LT(terminated - when(run.reporter, "deadline reached"), 10'000 * kMs);
+  EXPECT_LT(terminated - crossed, 150 * kMs + 3 * 10 * kMs)
+      << "the machine got hot while the workers were being given time: from then, the emergency "
+         "grace";
+}
+
+TEST(OrchestrationTemperatureTest, ACrossingAfterTheEmergencyGraceWasAlreadyShorterChangesNothing) {
+  // The deadline's grace is shorter than the emergency one: a later crossing leaves it alone.
+  Heated run(kPackage, then(repeated(10, {reads(60)}), repeated(1, {reads(97)})));
+  run.config.run.duration = core::Duration{50};
+  run.options.grace = Grace{200 * kMs, 40 * kMs, 5000 * kMs};
+  never_answer(run);
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  const std::int64_t asked = when(run.reporter, "deadline reached");
+  const std::int64_t terminated = when(run.reporter, "worker 0: sent signal 15");
+  EXPECT_GE(terminated - asked, 200 * kMs);
+  EXPECT_LT(terminated - asked, 200 * kMs + 3 * 10 * kMs);
+}
+
 // --- how the run ends ----------------------------------------------------------------
 
 TEST(OrchestrationTemperatureTest, WorkersThatIgnoreTheStopAreTerminatedThenKilledAsAtTheDeadline) {

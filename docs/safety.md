@@ -61,6 +61,33 @@ very long, and ordinarily ends within a fraction of a second of it (the two-seco
 in section 6 ended 0.24 s late). A worker running the null workload (a configured name
 that is not a workload of this build) is given 1 s for each step instead of 10 s.
 
+**The longest a stop can take.** From the moment a stop is asked for to the moment the last worker
+is gone, counting from the controller's own look at it:
+
+    first grace + kill grace + two ticks (100 ms each by default)
+
+| Asked for by | First grace | Verifying worker | Scheduled run (`mixed`, `cycling`) | Null workload |
+|---|---|---|---|---|
+| the deadline, or a first signal | the run's own: 10 s, 5 s, 1 s | 11.2 s | 6.2 s | 2.2 s |
+| the temperature ceiling | the shorter of that and the **emergency grace, 2 s** | 3.2 s | 3.2 s | 2.2 s |
+
+The ceiling's stop is the only one given the shorter first grace: the machine is at its limit, and
+the stop is already the end of the run, so a worker killed in the middle of its unit costs nothing
+the stop had not already cost (its fate says so, and 7 outranks it). A deadline or a signal keeps
+the run's own grace, because a worker killed in the middle of a unit is a lost unit, and the
+second signal is the way out. When the ceiling is crossed while the grace of an earlier request is
+still running, what is left of that grace is cut to the emergency one. For the ceiling the
+formula has a first term in front of it, the time until the controller sees the reading: a round
+(`--sample-interval`, but at most 1 s when a ceiling is set) and a tick.
+
+The 2 s is a judgement. Stops measured in a release build, with four workers on four CPUs and
+ten other runnable threads, ended in at most 171 ms (`docs/research/stop-grace-ceiling-and-signals-2026-12-17-0414-UTC.md`
+section 2.2), a unit of the slowest workload took about 1.5 s under ThreadSanitizer, and 2 s is
+above both and a fifth of 10 s. The measurement that would change it is the stop latency of each
+workload on the slowest machine to be validated (the hardware validation script records it): when
+the largest last exit there is above 500 ms, the emergency grace should be four times it
+(`kDefaultEmergencyStopNs` in `src/controller/safety.hpp`, the one place the number is written).
+
 ### The temperature ceiling
 
 `limits.max_temperature_c` is enforced from the telemetry the controller already takes. After
@@ -97,9 +124,10 @@ $ echo $?
 - Every worker is stopped exactly as at the deadline: a stop request, then `SIGTERM` after
   the stop grace, then `SIGKILL` (the table above). A worker answers between two units, so a
   verifying worker can take up to 10 s to answer and the run up to about 11 s to end; the
-  ordinary case is a fraction of a second, as above. The ceiling does not shorten the
-  escalation: a worker killed in the middle of a unit is a worker that did not finish, and
-  the exit code says why (below).
+  ordinary case is a fraction of a second, as above. The ceiling shortens the **first** grace
+  to 2 s (the emergency grace: the table above) and keeps the kill grace: a worker that has not
+  answered in 2 s is sent `SIGTERM`, and `SIGKILL` 1 s after that. A worker killed in the middle
+  of a unit is a worker that did not finish, and the exit code says why (below).
 - The run ends with **exit code 7**, which outranks a failed write (4), a worker that did not
   complete (3) and a check not made (6), because the stop is why they happened. Only a fault
   (5) outranks it: a wrong result found before the stop is still the thing to read first.

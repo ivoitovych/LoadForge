@@ -30,12 +30,36 @@ enum class StopStep : std::uint8_t { kNone, kRequested, kTerminated, kKilled };
 /// How long each step is given before the next: the request before SIGTERM,
 /// SIGTERM before SIGKILL. Bounded, as IMPLEMENTATION §4 requires of a worker
 /// that ignores SIGTERM: escalation ends in a signal that cannot be ignored.
+/// What asked for the stop: the deadline, the first signal, or the temperature
+/// ceiling. Only the ceiling gets the emergency grace.
+enum class StopReason : std::uint8_t { kDeadline, kSignal, kCeiling };
+
+/// The first grace of a stop the temperature ceiling asked for, when the run's own is longer.
+///
+/// A worker sees `Stop` between two slices, and a slice is a verified unit: the stops measured
+/// on an unloaded and on a loaded four-CPU machine ended within 171 ms in a release build
+/// (docs/research/stop-grace-ceiling-and-signals-2026-12-17-0414-UTC.md section 2.2), and a
+/// unit of the slowest workload took about 1.5 s under ThreadSanitizer. Two seconds is above
+/// both, so a worker that is working leaves unharmed, and it is a fifth of the grace a run
+/// with verifying workers has otherwise (10 s), which is what a worker that does not answer
+/// costs a machine that is already at its ceiling. It is a judgement, not a measurement of
+/// the machines this tool is for: the validation script measures the stop latency of each
+/// workload, and four times the largest last exit on the slowest machine replaces it when
+/// that is more than half a second (docs/safety.md section 2).
+inline constexpr std::int64_t kDefaultEmergencyStopNs = 2'000'000'000;
+
 struct Grace {
   std::int64_t stop_ns = 0;  ///< After the request, before SIGTERM.
   std::int64_t kill_ns = 0;  ///< After SIGTERM, before SIGKILL.
+  /// After the request, before SIGTERM, for a stop the ceiling asked for: the
+  /// shorter of this and `stop_ns` (first_grace_ns).
+  std::int64_t emergency_stop_ns = kDefaultEmergencyStopNs;
 
   [[nodiscard]] friend bool operator==(const Grace&, const Grace&) = default;
 };
+
+/// How long a worker is given after the request before SIGTERM, for the cause of the stop.
+[[nodiscard]] std::int64_t first_grace_ns(const Grace& grace, StopReason reason) noexcept;
 
 /// The signal due now for a worker at `step` since `since_ns`, if any: a
 /// pure function of time, so the escalation ladder is tested without a

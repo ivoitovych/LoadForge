@@ -52,3 +52,19 @@ A machine just below its ceiling is still not protected during the re-runs: `doc
 - `StopSignals::first()` returns the first signal ever received, including the one the run handled. A late signal is the first one past the count the run handled (`first_after_the_run(already)`), or a run stopped by SIGINT would have reported a late SIGINT.
 - `TemperatureWatch` looks at the last point of each series. Asked about an earlier round it finds none and reads nothing, so `hot_at_the_end` is the last round only, by construction.
 - A watch built with a blind allowance of zero reports "unwatched" as its baseline; the check asks for a reading and gives the allowance no limit, and answers only for a reading.
+
+## Part B: the emergency grace
+
+**What is done.** `Grace::emergency_stop_ns` (default `kDefaultEmergencyStopNs`, 2 s), `StopReason` (deadline, signal, ceiling) and `first_grace_ns(Grace, StopReason)`: the ceiling gets the shorter of `stop_ns` and the emergency grace, the others get `stop_ns`. Each worker carries the first grace of the cause that asked (`Tracked::first_grace_ns`); `escalation_due` is given a grace with that value. A ceiling crossing that comes while an earlier request's grace is still running cuts what is left of it to the emergency grace. Nothing else changes: the kill grace, the second signal, the signal path, the run's `stop_ns` bound that `explore` sizes its trials by.
+
+**Evidence and number.** The research page's measurements (stops of 171 ms at most, a 1.5 s unit under ThreadSanitizer, the 11.3 s worst case measured to 0.1 s) bound the number from below and above. 2 s is more than ten times the longest measured stop, more than the slowest unit measured, and a fifth of the grace a verifying run has. It is one named constant with its reasoning beside it, and `docs/safety.md` section 2 says what would change it: the stop latency per workload on the slowest machine to be validated, four times the largest last exit when that is above 500 ms.
+
+**Where the brief was corrected.**
+
+- The brief names the enum `StopCause`; that name is the temperature stop's (`kReached`, `kUnwatched`). The new one is `StopReason`.
+- The brief sets the grace once, at the request. A crossing after the deadline's or a signal's request would then wait out the long grace on a machine that is at its ceiling; the grace left is cut when the crossing is seen (`ACrossingWhileTheDeadlinesGraceIsRunningShortensWhatIsLeftOfIt`).
+- The formula in `docs/safety.md` is `first grace + kill grace + two ticks` from the controller's look: 11.2 s, 6.2 s and 2.2 s for the deadline and a signal, and 3.2 s for a verifying run's ceiling stop. The brief's 11.3 s counts the sample in front of it, which only the ceiling has and which `--sample-interval` no longer lets grow past 1 s when a ceiling is set (37).
+
+**Tests.** Fake clock: the SIGTERM of a ceiling stop comes at the emergency grace, not the run's; the deadline's and a signal's keep the run's; an emergency grace longer than the run's shortens nothing; a crossing during the deadline's grace cuts it; the worst case from the request to the last SIGKILL is asserted for the ceiling and the deadline (`OrchestrationTemperatureTest`, `OrchestrationStopSignalTest`, `FirstGraceTest`). Real processes: workers that ignore the stop and SIGTERM are gone within the emergency and kill graces after a crossing, with the run's own grace at two minutes (`TemperatureSupervision.WorkersThatIgnoreTheStopAre...`).
+
+**Left.** The number itself, for the owner's machines. A configuration key for the grace (option F of the page) is not added: nobody knows a value worth setting.
