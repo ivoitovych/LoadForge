@@ -44,7 +44,7 @@ class MockWorkload final : public workloads::Workload {
 
   static core::Result<std::unique_ptr<workloads::Workload>, workloads::WorkloadError> create(
       const workloads::WorkloadConfig& config, std::uint32_t version = 1,
-      Flavor flavor = Flavor::kOriginal) {
+      Flavor flavor = Flavor::kOriginal, std::uint64_t scratch_bytes = 0) {
     if (config.isa != simd::IsaPath::kScalar) {
       return workloads::WorkloadError{workloads::WorkloadFault::kConfiguration,
                                       "no kernel for " + std::string(simd::describe(config.isa))};
@@ -62,7 +62,7 @@ class MockWorkload final : public workloads::Workload {
           workloads::WorkloadFault::kFootprintTooSmall,
           std::to_string(config.footprint_bytes) + " bytes hold no unit"};
     }
-    const workloads::Plan plan{kInputBytes,    kOutputBytes,  0,
+    const workloads::Plan plan{kInputBytes,    kOutputBytes,  scratch_bytes,
                                units,          decomposition, kInputBytes + kOutputBytes,
                                kInputBytes / 8};
     return std::unique_ptr<workloads::Workload>(
@@ -74,13 +74,19 @@ class MockWorkload final : public workloads::Workload {
   }
   [[nodiscard]] const workloads::Plan& plan() const noexcept override { return plan_; }
 
+  /// The size of the scratch the last compute() was given: what a caller
+  /// provides is the workload's to observe, and a golden record must provide
+  /// the plan's scratch for every thread of the executor.
+  [[nodiscard]] std::size_t scratch_given() const noexcept { return scratch_given_; }
+
   void generate(std::uint64_t index, std::span<std::byte> input) const noexcept override {
     rng::fill_stream(seed_, index, input);
   }
 
   void compute(std::uint64_t /*index*/, std::span<const std::byte> input,
-               std::span<std::byte> output, std::span<std::byte> /*scratch*/,
+               std::span<std::byte> output, std::span<std::byte> scratch,
                worker::Executor& executor) const noexcept override {
+    scratch_given_ = scratch.size();
     const std::size_t words = input.size() / 8;
     const std::size_t chunks = plan_.decomposition;
     std::array<std::uint64_t, kMaxDecomposition> sums{};
@@ -124,6 +130,7 @@ class MockWorkload final : public workloads::Workload {
   workloads::Plan plan_;
   std::uint64_t seed_;
   Flavor flavor_;
+  mutable std::size_t scratch_given_ = 0;
 };
 
 /// Runs every index on the calling thread, in order.

@@ -70,6 +70,21 @@ TEST(GoldenRecord, DigestsEachUnitsInputAndOutputAndAllOutputsInOrder) {
   EXPECT_EQ(vector.digest, crc64(all));
 }
 
+TEST(GoldenRecord, TheScratchIsThePlansBytesForEveryThreadOfTheExecutor) {
+  // A workload's scratch is per thread (workloads/workload.hpp), so what the
+  // executor's threads share out between them is the plan's bytes times the
+  // threads: neither the plan's alone nor a share of it.
+  constexpr std::uint64_t kPerThread = 24;
+  constexpr std::size_t kThreads = 3;
+  const workloads::WorkloadConfig config = golden_test::fixture_config();
+  auto created = MockWorkload::create(config, 1, Flavor::kOriginal, kPerThread);
+  ASSERT_TRUE(created.has_value());
+  const std::unique_ptr<workloads::Workload> workload = std::move(created).value();
+  golden_test::ThreadedExecutor executor(kThreads);
+  ASSERT_TRUE(record_golden(*workload, config, 2, executor).has_value());
+  EXPECT_EQ(static_cast<const MockWorkload&>(*workload).scratch_given(), kPerThread * kThreads);
+}
+
 TEST(GoldenRecord, NoUnitIsRefused) {
   const workloads::WorkloadConfig config = golden_test::fixture_config();
   SerialExecutor serial;
