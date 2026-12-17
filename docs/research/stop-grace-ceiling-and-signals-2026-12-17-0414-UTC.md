@@ -58,7 +58,7 @@ run; the part after `request_stop` is the same code. The machine is shared with 
 `/proc/loadavg` is given beside each pass (4 vCPUs, so a load of 14 is a queue of three to four runnable
 threads per CPU).
 
-| Workload | Pass 1 (load 13.4 to 14.7): SIGINT to process exit | Pass 2 (load 3.7 to 6.3): first worker exit | Pass 2: last worker exit | Pass 2: \`run ended\` line |
+| Workload | Pass 1 (load 13.4 to 14.7): SIGINT to process exit | Pass 2 (load 3.7 to 6.3): first worker exit | Pass 2: last worker exit | Pass 2: `run ended` line |
 |---|---|---|---|---|
 | adaptive_mesh | 53 ms | 11 ms | 49 ms | 149 ms |
 | compression | 54 ms | 25 ms | 52 ms | 54 ms |
