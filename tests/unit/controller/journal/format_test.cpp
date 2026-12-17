@@ -253,6 +253,30 @@ TEST(JournalScan, ALengthPastTheBytesFollowsWhatTheLabelSizesAlreadySeenAllow) {
   EXPECT_EQ(scan(cut_record(200, workload_too_long)).ending, Ending::kCorrupt);
 }
 
+TEST(JournalScan, ABytesPrefixNoEntryCouldStartWithIsCorruptWhateverTheLength) {
+  // What decode_entry refuses in a whole record it refuses in a cut one as
+  // soon as the bytes are there: no entry the writer writes begins so.
+  std::vector<std::byte> negative = entry_start();
+  negative.resize(9);  // The type and the eight bytes of time.
+  negative[8] = std::byte{0x80};
+  EXPECT_EQ(scan(cut_record(100, negative)).ending, Ending::kCorrupt) << "negative elapsed time";
+
+  std::vector<std::byte> reserved = entry_start();
+  reserved[9] = std::byte{0x80};
+  EXPECT_EQ(scan(cut_record(100, reserved)).ending, Ending::kCorrupt) << "reserved presence bit";
+
+  std::vector<std::byte> absent_set = entry_start();
+  absent_set.push_back(std::byte{0});  // No phase.
+  absent_set.push_back(std::byte{0});  // No workload.
+  absent_set.push_back(std::byte{1});  // The first optional, whose presence bit is clear.
+  EXPECT_EQ(scan(cut_record(68, absent_set)).ending, Ending::kCorrupt) << "an absent field's bytes";
+
+  std::vector<std::byte> present_set = absent_set;
+  present_set[9] = std::byte{1};
+  EXPECT_EQ(scan(cut_record(68, present_set)).ending, Ending::kTornTail)
+      << "a present field's bytes";
+}
+
 TEST(JournalScan, AFlippedLengthBitInTheLastRecordIsAFailedCheckNotATornTail) {
   // The length of the last record grown by 256: past the bytes there, and not
   // the length its own label sizes give.

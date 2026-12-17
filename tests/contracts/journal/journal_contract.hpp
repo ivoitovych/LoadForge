@@ -197,6 +197,21 @@ TYPED_TEST_P(JournalContract, ALabelTooLongIsRefusedAndWritesNothing) {
   EXPECT_EQ(storage.bytes().size(), before);
 }
 
+TYPED_TEST_P(JournalContract, AnEntryTheReaderWouldRefuseIsRefusedAndWritesNothing) {
+  // A journal that was written successfully is one that replays: an elapsed
+  // time before the run started is no entry.
+  journal_suite::MemoryStorage storage;
+  auto writer = TypeParam::open_writer(storage);
+  ASSERT_TRUE(writer.has_value());
+  const std::size_t before = storage.bytes().size();
+  journal::Entry entry = journal_suite::entries()[0];
+  entry.elapsed_ns = -1;
+  EXPECT_FALSE(writer.value()->append(entry).has_value());
+  EXPECT_EQ(storage.bytes().size(), before);
+  ASSERT_TRUE(writer.value()->close().has_value());
+  EXPECT_EQ(this->replayed(storage.bytes()).ending, Ending::kTerminated);
+}
+
 TYPED_TEST_P(JournalContract, SyncIsTheStoragesAndCloseSyncs) {
   journal_suite::MemoryStorage storage;
   auto writer = TypeParam::open_writer(storage);
@@ -251,9 +266,10 @@ REGISTER_TYPED_TEST_SUITE_P(JournalContract, AClosedJournalReplaysEveryEntryAndE
                             AJournalNeverClosedEndedAbnormally, NoBytesIsAnEmptyJournal,
                             ACutAtAnyByteKeepsEveryWholeRecordBeforeIt,
                             AChangedByteIsNeverReadAsAnEntry,
-                            ALabelTooLongIsRefusedAndWritesNothing, SyncIsTheStoragesAndCloseSyncs,
-                            AStorageFailureIsReportedNotSwallowed, NothingIsWrittenAfterClose,
-                            AJournalIsNeverContinuedByAnotherRun);
+                            ALabelTooLongIsRefusedAndWritesNothing,
+                            AnEntryTheReaderWouldRefuseIsRefusedAndWritesNothing,
+                            SyncIsTheStoragesAndCloseSyncs, AStorageFailureIsReportedNotSwallowed,
+                            NothingIsWrittenAfterClose, AJournalIsNeverContinuedByAnotherRun);
 
 }  // namespace loadforge::contracts
 
