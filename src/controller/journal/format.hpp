@@ -26,9 +26,9 @@
 // bytes no such record starts with (a type that is not an entry, a length
 // other than the one the entry's own label sizes give, one the entry cannot
 // have, a negative time or a reserved bit once those bytes are there, a
-// non-zero byte of an optional the presence bits say is absent) is a failed check, and the ending is corrupt. A flipped bit in a
-// length that the bytes there do not contradict reads as a torn tail: no
-// reader can tell it from a cut, and a cut must never read as corrupt.
+// non-zero byte of an optional the presence bits say is absent) is a failed check, and the ending
+// is corrupt. A flipped bit in a length that the bytes there do not contradict reads as a torn
+// tail: no reader can tell it from a cut, and a cut must never read as corrupt.
 //
 // A PAYLOAD
 // ---------
