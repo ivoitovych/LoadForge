@@ -97,10 +97,15 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck strace
-          pip install --break-system-packages 'ruff==0.15.8'
+          pip install --break-system-packages "ruff==$(awk '$1 == "ruff" {print $2}' tools/linter-versions.txt)"
+      - name: Linter versions
+        # The versions recorded in tools/linter-versions.txt (docs/journal/39-linter-pins.md):
+        # a different one fails here, with its own message, and not as new warnings below.
+        run: ./tools/check-linter-versions.sh shellcheck ruff
       - run: ./tests/tools/test_tooling.sh
       - run: ./tests/tools/test_git_hooks.sh
       - run: ./tests/tools/test_runtime_deps.sh
+      - run: ./tests/tools/test_validation.sh
       - name: ShellCheck
         # The C++ is compiled with -Werror and a long warning list; the shell
         # that decides whether the C++ may ship was, until now, unchecked. An
@@ -128,6 +133,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build clang-format-18 clang-tidy-18
+      - name: Linter versions
+        run: ./tools/check-linter-versions.sh clang-format-18 clang-tidy-18
       - name: clang-format
         if: matrix.shard == 1
         run: find src tests -name '*.cpp' -o -name '*.hpp' | xargs clang-format-18 --dry-run --Werror

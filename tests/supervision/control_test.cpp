@@ -182,7 +182,10 @@ TEST(ControlOverRealWorkers, ADutyCycleMakesOneWorkerDoLessThanItsNeighbour) {
   ASSERT_TRUE(report.has_value());
   expect_whole(*report);
   expect_done(report->workers[0], 1);
-  EXPECT_LT(report->workers[0].tally.units_computed, report->workers[1].tally.units_computed);
+  EXPECT_LT(report->workers[0].tally.units_computed, report->workers[1].tally.units_computed)
+      << "slowed worker " << report->workers[0].tally.units_computed << " units, its neighbour "
+      << report->workers[1].tally.units_computed << " (the slowed worker does at least one unit "
+      << "in each 100 ms period, so a unit of 100 ms or more makes the two equal)";
 }
 
 TEST(ControlOverRealWorkers, ARebindMovesAWorkerAndItKeepsVerifyingWhatItWasDoing) {

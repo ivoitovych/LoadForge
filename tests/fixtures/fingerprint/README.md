@@ -9,7 +9,10 @@ opens them as it would on the machine.
 Captured on 2026-10-20 12:46 UTC, on the virtual machine this stream was built in:
 Ubuntu 24.04.5, Linux 6.18.44-fc-v139 x86_64, a four-CPU Intel Xeon guest, cgroup v1
 hybrid layout (the memory hierarchy at `/sys/fs/cgroup/memory`, the unified one
-beside it, no controllers). The files are byte copies:
+beside it, no controllers). The files are byte copies, with one exception: the mount
+points and the memory cgroup's path that named the hosting service were given neutral
+names (`/opt/tools`, `/mnt/data`, `workload/<id>/shell`). The layout, the nesting depth
+and every value the fingerprint reads are as captured:
 
 ```text
 cp /proc/cpuinfo /proc/meminfo /proc/sys/kernel/osrelease
