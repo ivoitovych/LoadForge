@@ -224,6 +224,23 @@ TEST(FinishRun, AWrongResultFollowedByTheCeilingIsNotRepeatedAndKeepsItsCode) {
   EXPECT_EQ(reporter.isolations, 1) << "the reporter still says why";
 }
 
+TEST(FinishRun, OnlyAWrongResultIsToldWhyItWasNotRepeated) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  report.workers[0].findings.push_back(unrun_check());
+  report.temperature_stop = a_stop();
+  EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+            kExitWrongResult);
+  EXPECT_NE(report.workers[0].findings[0].not_isolated.find("temperature ceiling"),
+            std::string::npos);
+  EXPECT_TRUE(report.workers[0].findings[1].not_isolated.empty())
+      << "a check that was not made has nothing to repeat, and says nothing of it here";
+}
+
 TEST(FinishRun, AWrongResultFollowedByASignalIsNotRepeatedAndKeepsItsCode) {
   for (const int signal : {SIGINT, SIGTERM}) {
     const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
@@ -233,12 +250,12 @@ TEST(FinishRun, AWrongResultFollowedByASignalIsNotRepeatedAndKeepsItsCode) {
     Counting reporter;
     controller::RunReport report = one_wrong_result();
     report.stop_signal = signal;
+    report.stop_forced = signal == SIGTERM;  // the second signal killed the workers at once
     EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
               kExitWrongResult);
     EXPECT_EQ(rerunner.asked, 0) << "an operator who asked the run to stop gets no new load";
     EXPECT_FALSE(report.workers[0].findings[0].isolation.has_value());
-    EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"),
-              std::string::npos);
+    EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"), std::string::npos);
   }
 }
 

@@ -232,8 +232,11 @@ write, which a user who pressed Ctrl-C cannot know from the signal alone, and ab
 which the stop explains (a worker that had to be killed, checks cut short). A ceiling that
 cannot be read when the run starts is not 7: nothing started, and that is a refusal (1).
 A signal during the setup before the workers start, and one after the run has been reported,
-has its default action, as it always had. `explore` uses 0, 1, 2, 3, 5, 6, 130 and 143 for the same things: 3 is a trial
-that could not be run, one the ceiling ended included; 5 is a finding in a candidate's or the
+has its default action, as it always had. A run the ceiling or a signal ended does not
+re-run its wrong results in fresh processes (`docs/safety.md` §2): they keep their exit code, 5,
+and say that the isolation was not performed. `explore` uses 0, 1, 2, 3, 5, 6, 130 and 143 for the same things: 3 is a trial
+that could not be run, one the ceiling ended included (unless that trial had already found a
+wrong result: then 5, and the finding is said); 5 is a finding in a candidate's or the
 reference's trial, or a corrected hardware error in a scored trial (the trial is scored and
 flagged, the exit is 5 as for `stress`; a reference trial that finds something ends the
 search with a report of what was measured and no worst case); 6 is a candidate's or the
@@ -241,6 +244,9 @@ reference's trial that did not finish, or one that held no reading of the object
 143 is a search a signal stopped: the trial under way is stopped, no more are run, and the
 report is what was measured, with no worst case (it outranks 6 and is outranked by 5). The
 verdict is one of `clean`, `corrected errors`, `incomplete`, `findings`.
+
+With a temperature ceiling the sampler never runs slower than once a second: a longer
+`--sample-interval` is shortened to 1 s, and the banner says so.
 
 `explore` options worth knowing: `--elimination` is 1 to 1024; the settle window may not
 exceed `--settle-max`; for the statistics `rate`, `delta`, `stddev` and `slope` the duration

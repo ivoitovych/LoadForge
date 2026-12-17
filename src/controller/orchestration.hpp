@@ -110,6 +110,12 @@ struct RunOptions {
   /// How long every temperature sensor may stay unread, once running, before
   /// the ceiling is taken as no longer enforceable and the run is stopped.
   std::int64_t temperature_blind_after_ns = 10'000'000'000;
+  /// The longest interval between rounds a run with a ceiling keeps to. The
+  /// ceiling is read from the rounds, so a `sample_interval_ns` longer than this
+  /// is shortened to it (`sampling_interval_ns`): a crossing is seen at most one
+  /// interval late, and the allowance above is a count of intervals and not of
+  /// minutes. The default is the command line's own default interval.
+  std::int64_t temperature_cadence_ns = 1'000'000'000;
   /// How much longer a worker may go without a beat, and without progress, while
   /// a Switch or a Rebind written to it is unanswered, counted from the write.
   /// The worker replaces its runner in calls that cannot beat; a slow but
@@ -152,6 +158,13 @@ struct RunOptions {
 /// Every member alike (the pointers by identity). Defined in the one translation unit
 /// that holds the controller, so that its lines are counted once.
 [[nodiscard]] bool operator==(const RunOptions& lhs, const RunOptions& rhs);
+
+/// The interval between rounds a run takes: `options.sample_interval_ns`, or
+/// `options.temperature_cadence_ns` when that is shorter and a ceiling is
+/// configured (`limits.max_temperature_c`). The caller that sizes the timeline
+/// asks this, not the option, so that the capacity is for the rounds that are taken.
+[[nodiscard]] std::int64_t sampling_interval_ns(const RunOptions& options,
+                                                const config::Config& config) noexcept;
 
 /// Something the controller itself could not do, and at which step. A worker
 /// misbehaving is never this: that is a WorkerFate in the report.

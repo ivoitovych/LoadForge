@@ -40,6 +40,8 @@ using explore::TrialFault;
 constexpr std::int64_t kMs = 1'000'000;
 constexpr int kClockMonotonic = 1;
 constexpr int kRecordRead0 = 200;
+/// With the signals installed, the self-pipe holds 200 and 201.
+constexpr int kRecordReadAfterSignals = 202;
 
 bool contains(const std::string& text, const std::string& part) {
   return text.find(part) != std::string::npos;
@@ -885,7 +887,7 @@ std::string a_wrong_result_frame(const std::string& workload) {
   record.provenance.logical_cpu = 0;
   record.check = "decoded output against input";
   auto encoded = ipc::encode(verification::kErrorRecordFrameType,
-                                     verification::encode(verification::ErrorRecord{record}));
+                             verification::encode(verification::ErrorRecord{record}));
   EXPECT_TRUE(encoded.has_value());
   std::string text;
   for (const std::byte byte : encoded.value()) {
@@ -982,6 +984,27 @@ TEST(TrialRunnerCeiling, AWrongResultFoundBeforeTheCeilingEndedTheTrialIsNotLost
   ASSERT_FALSE(outcome.has_value()) << "no score, and no candidate after it";
   EXPECT_EQ(outcome.error().fault, TrialFault::kRun);
   EXPECT_TRUE(contains(outcome.error().detail, "1 wrong result(s)")) << outcome.error().detail;
+  ASSERT_TRUE(runner->cut_short_finding().has_value());
+  EXPECT_EQ(*runner->cut_short_finding(),
+            "trial probe had found 1 wrong result(s) before it was ended, and that is the "
+            "outcome");
+}
+
+TEST(TrialRunnerCeiling, ATrialTheCeilingEndsWithNothingWrongLeavesNoFinding) {
+  Machine machine;
+  machine.options.max_temperature_c = 70;
+  machine.options.sources = heating;
+  machine.syscalls.script_forks({{1001, 0}});
+  HeatingSource::machine = &machine.syscalls;
+  auto runner = machine.runner();
+  ASSERT_NE(runner, nullptr);
+  Candidate candidate = a_candidate();
+  candidate.duration_ns = 5000 * kMs;
+  const auto outcome = runner->run(candidate);
+  HeatingSource::machine = nullptr;
+  ASSERT_FALSE(outcome.has_value());
+  EXPECT_FALSE(runner->cut_short_finding().has_value());
+  EXPECT_FALSE(contains(outcome.error().detail, "wrong result"));
 }
 
 // --- a signal asks for the end -------------------------------------------------------------------
@@ -1016,6 +1039,42 @@ TEST(TrialRunnerSignal, ASignalDuringATrialEndsItWithNoScoreAndNamesTheSignal) {
                                           std::string{controller::signal_name(signal)});
     EXPECT_EQ(each.stop.first(), std::optional<int>{signal});
   }
+}
+
+TEST(TrialRunnerSignal, AWrongResultFoundBeforeTheSignalIsNotLostWithTheTrial) {
+  for (const int signal : {SIGINT, SIGTERM}) {
+    Signalled each;
+    each.machine.workers_that_exit_at_once(1);
+    bool raised = false;
+    each.machine.syscalls.on_poll([&each, &raised, signal](int) {
+      if (!raised) {
+        each.machine.syscalls.deliver_to_pipe(kRecordReadAfterSignals,
+                                              a_wrong_result_frame("sort"));
+      }
+      raised = raised || each.machine.syscalls.raise_diverted(signal);
+    });
+    auto runner = each.machine.runner();
+    ASSERT_NE(runner, nullptr);
+
+    const auto outcome = runner->run(a_candidate());
+
+    ASSERT_FALSE(outcome.has_value()) << "no score for a trial that was cut short";
+    EXPECT_EQ(outcome.error().fault, TrialFault::kRun);
+    EXPECT_TRUE(contains(outcome.error().detail, "1 wrong result(s)")) << outcome.error().detail;
+    EXPECT_TRUE(runner->cut_short_finding().has_value());
+  }
+}
+
+TEST(TrialRunnerSignal, ATrialASignalEndsWithNothingWrongLeavesNoFinding) {
+  Signalled each;
+  each.machine.workers_that_exit_at_once(1);
+  bool raised = false;
+  each.machine.syscalls.on_poll(
+      [&each, &raised](int) { raised = raised || each.machine.syscalls.raise_diverted(SIGINT); });
+  auto runner = each.machine.runner();
+  ASSERT_NE(runner, nullptr);
+  ASSERT_FALSE(runner->run(a_candidate()).has_value());
+  EXPECT_FALSE(runner->cut_short_finding().has_value());
 }
 
 TEST(TrialRunnerSignal, ATrialNobodyInterruptsIsScoredAsEverAndTheSignalsPipeIsWatchedAllTheSame) {

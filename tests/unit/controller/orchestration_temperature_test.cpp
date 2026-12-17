@@ -305,6 +305,74 @@ TEST(OrchestrationTemperatureTest, ALongSampleIntervalDoesNotHideTheLossOfEveryS
   EXPECT_FALSE(run.reporter.told("deadline reached"));
 }
 
+TEST(OrchestrationTemperatureTest,
+     WithACeilingNoRoundIsLongerApartThanTheCadenceAndTheBannerSaysSo) {
+  Heated run(kPackage, repeated(1, {reads(45)}));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_cadence_ns = 100 * kMs;
+  run.config.run.duration = core::Duration{600};
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  EXPECT_EQ(result.value().sampling.interval_ns, 100 * kMs);
+  EXPECT_GE(result.value().sampling.rounds, 5U) << "a round every 100 ms over 600 ms, not two";
+  ASSERT_EQ(run.reporter.plans.size(), 1U);
+  EXPECT_EQ(run.reporter.plans[0].limits[1].note,
+            "stops the run at 85 C; watching thermal.package 0; sampling every 100ms, not the "
+            "1m asked for");
+}
+
+TEST(OrchestrationTemperatureTest, AnIntervalShorterThanTheCadenceOrNoCeilingIsKeptAsAsked) {
+  {
+    Heated run(kPackage, repeated(1, {reads(45)}));
+    run.config.run.duration = core::Duration{100};
+    auto result = run.go();
+    ASSERT_TRUE(result.has_value()) << describe(result.error());
+    EXPECT_EQ(result.value().sampling.interval_ns, 30 * kMs);
+    EXPECT_EQ(run.reporter.plans[0].limits[1].note,
+              "stops the run at 85 C; watching thermal.package 0");
+  }
+  {
+    Heated run(kPackage, repeated(1, {reads(45)}));
+    run.config.limits.max_temperature_c.reset();
+    run.options.sample_interval_ns = 60'000 * kMs;
+    run.config.run.duration = core::Duration{100};
+    auto result = run.go();
+    ASSERT_TRUE(result.has_value()) << describe(result.error());
+    EXPECT_EQ(result.value().sampling.interval_ns, 60'000 * kMs) << "no ceiling, no cap";
+  }
+}
+
+TEST(OrchestrationTemperatureTest, TheIntervalTheTimelineIsSizedForIsTheOneThatIsKept) {
+  RunOptions options;
+  options.sample_interval_ns = 60'000 * kMs;
+  config::Config config;
+  EXPECT_EQ(sampling_interval_ns(options, config), 60'000 * kMs);
+  config.limits.max_temperature_c = 80;
+  EXPECT_EQ(sampling_interval_ns(options, config), 1'000 * kMs);
+  options.sample_interval_ns = 250 * kMs;
+  EXPECT_EQ(sampling_interval_ns(options, config), 250 * kMs);
+  options.temperature_cadence_ns = 250 * kMs;
+  EXPECT_EQ(sampling_interval_ns(options, config), 250 * kMs);
+}
+
+TEST(OrchestrationTemperatureTest, RoundsThatDoNotComeEndTheRunAsUnwatchedOnTheTick) {
+  // The cap lifted (as a caller that does not use the cadence would have it), a long
+  // interval and sensors that answer: no round comes, and the allowance runs out.
+  Heated run(kPackage, repeated(1, {reads(45)}));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_cadence_ns = 60'000 * kMs;
+  run.options.temperature_blind_after_ns = 300 * kMs;
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  const TemperatureStop& stop = *result.value().temperature_stop;
+  EXPECT_EQ(stop.cause, StopCause::kUnwatched);
+  EXPECT_EQ(stop.detail, "no sampling round was taken");
+  EXPECT_GT(stop.blind_ns, 300 * kMs);
+  EXPECT_LT(stop.at_ns, 1000 * kMs);
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
+}
+
 // --- a source that drops out mid-run, and no sensor at all -------------------------------
 
 TEST(OrchestrationTemperatureTest, ASensorThatDropsOutIsToldAndTheOthersKeepTheCeiling) {
@@ -538,6 +606,10 @@ TEST(OrchestrationTemperatureTest, TheNewOptionsAndTheReportsStopTakePartInTheCo
   p.temperature_blind_after_ns = 1;
   EXPECT_NE(o, p);
   EXPECT_EQ(o.temperature_blind_after_ns, 10'000'000'000);
+  p = o;
+  p.temperature_cadence_ns = 1;
+  EXPECT_NE(o, p);
+  EXPECT_EQ(o.temperature_cadence_ns, 1'000'000'000);
   p = o;
   p.replacement_allowance_ns = 1;
   EXPECT_NE(o, p);

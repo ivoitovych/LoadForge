@@ -107,6 +107,14 @@ bool operator==(const FindingReport& lhs, const FindingReport& rhs) {
          std::tie(rhs.record, rhs.isolation, rhs.not_isolated);
 }
 
+std::int64_t sampling_interval_ns(const RunOptions& options,
+                                  const config::Config& config) noexcept {
+  if (!config.limits.max_temperature_c.has_value()) {
+    return options.sample_interval_ns;
+  }
+  return std::min(options.sample_interval_ns, options.temperature_cadence_ns);
+}
+
 bool operator==(const RunOptions& lhs, const RunOptions& rhs) {
   return lhs.executable == rhs.executable && lhs.interval_ns == rhs.interval_ns &&
          lhs.stale_after_ns == rhs.stale_after_ns && lhs.grace == rhs.grace &&
@@ -120,6 +128,7 @@ bool operator==(const RunOptions& lhs, const RunOptions& rhs) {
          lhs.journal_notes == rhs.journal_notes && lhs.view == rhs.view &&
          lhs.temperature_unread == rhs.temperature_unread &&
          lhs.temperature_blind_after_ns == rhs.temperature_blind_after_ns &&
+         lhs.temperature_cadence_ns == rhs.temperature_cadence_ns &&
          lhs.replacement_allowance_ns == rhs.replacement_allowance_ns &&
          lhs.stop_signals == rhs.stop_signals;
 }
@@ -1377,6 +1386,12 @@ core::Result<core::Ok, ControllerError> Run::enforce_temperature(std::int64_t el
     return stop_for_temperature(unwatched, now_ns);
   }
   if (sampling_.last_round_ns == temperature_checked_ns_) {
+    // No round since the last look: judged here, on the tick, so that rounds
+    // that do not come cannot leave the ceiling unwatched without a word.
+    if (const std::optional<TemperatureStop> starved = temperature_->starved(now_ns, elapsed_ns);
+        starved.has_value()) {
+      return stop_for_temperature(*starved, now_ns);
+    }
     return core::Ok{};
   }
   temperature_checked_ns_ = sampling_.last_round_ns;
@@ -1429,7 +1444,7 @@ void Run::begin_telemetry() {
     return;
   }
   sampling_.enabled = true;
-  sampling_.interval_ns = options_->sample_interval_ns;
+  sampling_.interval_ns = sampling_interval_ns(*options_, *config_);
   sampling_live_ = true;
   // Before the first fork: the baseline every counter's delta is taken from.
   take_round(started_.running_ns, true);
@@ -1446,7 +1461,7 @@ void Run::take_round(std::int64_t now_ns, bool force) {
   if (taken && now_ns <= sampling_.last_round_ns) {
     return;
   }
-  if (taken && !force && now_ns - sampling_.last_round_ns < options_->sample_interval_ns) {
+  if (taken && !force && now_ns - sampling_.last_round_ns < sampling_.interval_ns) {
     return;
   }
   const auto answer = options_->sampler->round(now_ns);
@@ -1620,6 +1635,17 @@ core::Result<RunReport, ControllerError> Run::execute() {
   std::string watching;
   if (temperature_.has_value()) {
     watching = temperature_->describe_sensors();
+    if (sampling_.interval_ns < options_->sample_interval_ns) {
+      // The interval asked for is not the one kept: say so beside the ceiling
+      // that is the reason, with the two numbers.
+      watching += "; sampling every ";
+      watching +=
+          core::to_string(core::Duration{sampling_.interval_ns / kNanosecondsPerMillisecond});
+      watching += ", not the ";
+      watching += core::to_string(
+          core::Duration{options_->sample_interval_ns / kNanosecondsPerMillisecond});
+      watching += " asked for";
+    }
   }
   plan.limits = limit_statuses(*config_, options_->budget, options_->budget_unread, watching);
   if (options_->topology != nullptr) {
