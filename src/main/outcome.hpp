@@ -100,8 +100,10 @@ inline constexpr int kExitSignalBase = 128;
 /// each worker's in processes of their own, writes what that shows into the
 /// report, and tells the reporter. A re-run whose exec failed in this process
 /// is a failed child: its exit code is returned at once, `conclude` is not
-/// called and nothing is reported. The command line concludes by assembling
-/// and writing the result (M3), which needs the isolation in the report.
+/// called and nothing is reported. A run the temperature ceiling or a signal
+/// ended is not repeated at all: the findings keep their exit code and say, in
+/// `not_isolated`, that the re-runs were not performed and why. The command line concludes by
+/// assembling and writing the result (M3), which needs the isolation in the report.
 [[nodiscard]] int after_isolation(controller::RunReport& report, const topology::Snapshot* machine,
                                   verification::Isolator& isolator,
                                   controller::ChildAwareRerunner& rerunner, std::size_t limit,

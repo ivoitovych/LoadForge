@@ -80,7 +80,9 @@ kills the worker's group, so nothing a worker forked outlives it (`JOURNAL.md` Â
    configured it then looks at the point every temperature series received in that round
    (`src/controller/temperature`), reading back the timeline the sampler wrote and never
    the sensors themselves; a sensor at or above the ceiling ends the run as the deadline
-   does (step 8), with its own exit code.
+   does (step 8), with its own exit code. With a ceiling the rounds are at most 1 s apart
+   (`RunOptions::temperature_cadence_ns`, whatever `--sample-interval` says), and a tick that
+   finds the allowance for unread sensors spent without a round to say so ends the run too.
 8. **Stop** at the deadline, when the temperature ceiling is reached, or when `SIGINT` or
    `SIGTERM` arrives: a stop request on
    the control pipe, then `SIGTERM`, then `SIGKILL`, each after its grace
@@ -190,7 +192,9 @@ re-runs the unit in a worker process of its own: on the same core (clean means a
 non-reproducible transient); on a different physical core with the same threads; on the
 same core with one thread. What it finds is *consistent with* a cause, with a confidence,
 and is never a verdict on the hardware. A wrong result enters the ladder; a check that
-could not be made does not.
+could not be made does not. A run the temperature ceiling or a signal ended does not run
+the ladder at all: its re-runs are fresh load that neither the ceiling nor the operator's stop
+reaches, so each wrong result says the isolation was not performed and why, and keeps exit 5.
 
 ## 6. Telemetry, results and the journal
 
@@ -240,7 +244,8 @@ reported and written as any other). When several apply, the first of 5, 7, 4, 13
 3, 6 is the code (`README.md` says why 7 and the signals sit where they do). Explore uses
 0, 1, 2, 3, 5, 6, 130 and 143: 3 a trial that could not be run (one the ceiling ended
 included); 5 a finding in a candidate's or the reference's trial, or a corrected hardware
-error in a scored trial; 6 a candidate's or the reference's trial that did not finish, or
+error in a scored trial, or a wrong result a trial had found before a signal or the ceiling
+ended it; 6 a candidate's or the reference's trial that did not finish, or
 one with no reading of the objective; 130 or 143 a search a signal stopped, which reports
 what it measured (above 6, below 5).
 `loadforge journal FILE` exits 0 whatever the ending and 1 for no journal.
