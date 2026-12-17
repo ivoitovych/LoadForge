@@ -220,7 +220,11 @@ std::optional<TemperatureStop> TemperatureWatch::starved(std::int64_t now_ns,
   stop.at_ns = elapsed_ns;
   // A sensor that answered the last round it was asked in was not what went
   // wrong: no round came to ask.
-  stop.detail = readable() > 0 ? "no sampling round was taken" : last_reason_;
+  if (readable() > 0) {
+    stop.detail = "no sampling round was taken";
+  } else {
+    stop.detail = last_reason_;
+  }
   stop.blind_ns = now_ns - last_read_ns_;
   return stop;
 }

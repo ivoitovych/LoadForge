@@ -190,7 +190,8 @@ std::optional<std::string> finding_of(const controller::RunReport& report, const
   std::string text = "trial ";
   text += id;
   text += " had found ";
-  text += std::to_string(wrong);
+  const std::string count = std::to_string(wrong);
+  text += count;
   text += " wrong result(s) before it was ended, and that is the outcome";
   return text;
 }
