@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <functional>
+#include <string>
 #include <utility>
 
 #include "config/config.hpp"
 #include "controller/report.hpp"
 #include "controller/results/aggregate.hpp"
 #include "controller/results/result.hpp"
+#include "verification/record.hpp"
 
 namespace loadforge::cli {
 
@@ -98,11 +100,43 @@ int exit_code_for(const controller::RunReport& report, const config::Config& con
                        report.temperature_stop.has_value(), report.stop_signal.value_or(0));
 }
 
+bool ended_early(const controller::RunReport& report) noexcept {
+  return report.temperature_stop.has_value() || report.stop_signal.has_value();
+}
+
+void skip_isolation(controller::RunReport& report) {
+  std::string reason = "not performed: ";
+  if (report.temperature_stop.has_value()) {
+    reason +=
+        "the run was ended by the temperature ceiling, and a re-run would start load the "
+        "ceiling does not watch";
+  } else {
+    const std::string how = controller::describe_stop_signal(report);
+    reason += "the run was ";
+    reason += how;
+    reason += ", and a re-run would start load nobody asked for";
+  }
+  for (controller::WorkerReport& worker : report.workers) {
+    for (controller::FindingReport& finding : worker.findings) {
+      if (verification::is_wrong_result(finding.record)) {
+        finding.not_isolated = reason;
+      }
+    }
+  }
+}
+
 int after_isolation(controller::RunReport& report, const topology::Snapshot* machine,
                     verification::Isolator& isolator, controller::ChildAwareRerunner& rerunner,
                     std::size_t limit, controller::Reporter& reporter,
                     const std::function<int()>& conclude) {
-  if (controller::wrong_result_count(report) != 0) {
+  if (controller::wrong_result_count(report) != 0 && ended_early(report)) {
+    // The re-runs start fresh load, in processes the controller's watch of the
+    // temperature and its handling of a signal do not reach: after a run the
+    // ceiling ended, or that an operator asked to stop, that is load nobody
+    // asked for. The findings stay as they are, with the reason.
+    skip_isolation(report);
+    reporter.isolation_finished(report);
+  } else if (controller::wrong_result_count(report) != 0) {
     const controller::IsolationSummary isolated =
         controller::isolate_findings(report, machine, isolator, rerunner, limit);
     if (isolated.child_exit_code.has_value()) {

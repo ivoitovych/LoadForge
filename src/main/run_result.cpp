@@ -127,14 +127,15 @@ std::string summary_text(const results::RunResult& result, const controller::Run
   std::ostringstream text;
   text << "verdict: " << results::describe(result.verdict) << "\n";
   if (report.temperature_stop.has_value()) {
-    // A run cut short is not a pass whatever its verdict says: its exit code is 7.
+    // A run cut short is not a pass whatever its verdict says.
     text << "ended by the temperature ceiling: " << controller::describe(*report.temperature_stop)
          << "\n";
   }
   if (report.stop_signal.has_value()) {
-    // As the ceiling's: a run cut short is not a pass whatever its verdict says.
-    text << "the run was " << controller::describe_stop_signal(report) << ": its exit code is "
-         << (kExitSignalBase + *report.stop_signal) << "\n";
+    // As the ceiling's: a run cut short is not a pass whatever its verdict says. No exit
+    // code is named: what the process exits with is chosen after this is printed (a
+    // finding makes it 5, the ceiling 7, a result that cannot be written 4).
+    text << "the run was " << controller::describe_stop_signal(report) << "\n";
   }
   const controller::SamplingReport& sampling = report.sampling;
   if (!sampling.enabled) {

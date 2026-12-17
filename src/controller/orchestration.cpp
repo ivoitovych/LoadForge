@@ -107,6 +107,14 @@ bool operator==(const FindingReport& lhs, const FindingReport& rhs) {
          std::tie(rhs.record, rhs.isolation, rhs.not_isolated);
 }
 
+std::int64_t sampling_interval_ns(const RunOptions& options,
+                                  const config::Config& config) noexcept {
+  if (!config.limits.max_temperature_c.has_value()) {
+    return options.sample_interval_ns;
+  }
+  return std::min(options.sample_interval_ns, options.temperature_cadence_ns);
+}
+
 bool operator==(const RunOptions& lhs, const RunOptions& rhs) {
   return lhs.executable == rhs.executable && lhs.interval_ns == rhs.interval_ns &&
          lhs.stale_after_ns == rhs.stale_after_ns && lhs.grace == rhs.grace &&
@@ -120,6 +128,7 @@ bool operator==(const RunOptions& lhs, const RunOptions& rhs) {
          lhs.journal_notes == rhs.journal_notes && lhs.view == rhs.view &&
          lhs.temperature_unread == rhs.temperature_unread &&
          lhs.temperature_blind_after_ns == rhs.temperature_blind_after_ns &&
+         lhs.temperature_cadence_ns == rhs.temperature_cadence_ns &&
          lhs.replacement_allowance_ns == rhs.replacement_allowance_ns &&
          lhs.stop_signals == rhs.stop_signals;
 }
@@ -985,7 +994,12 @@ core::Result<core::Ok, ControllerError> Run::poll_and_drain(int timeout_ms) {
       }
     }
   }
-  if (signals != nullptr && wakes(ready.value().back())) {
+  // Looked at after every wait, ready or not: a wait that a signal interrupted
+  // answers "nothing ready" (RealSyscalls::poll_readable), and a byte the handler
+  // wrote just after the wait ended is not in its answer either. This is the last
+  // look before the reap that can end the run, so a signal that came while the
+  // workers were still being supervised is the run's.
+  if (signals != nullptr) {
     return take_stop_signals();
   }
   return core::Ok{};
@@ -1010,18 +1024,29 @@ core::Result<core::Ok, ControllerError> Run::take_stop_signals() {
 core::Result<core::Ok, ControllerError> Run::stop_for_signal(int signal) {
   const std::int64_t now_ns = clock_running_ns_;
   stop_signal_ = signal;
+  const std::int64_t elapsed_ns = now_ns - started_.running_ns;
   if (!stop_requested_) {
     // As the deadline does it: the round that closes the phase the stop ends,
-    // the mark that opens the next, the request.
+    // the mark that opens the next, the request. The closing round is the last
+    // look at the machine while it was loaded, so it is held against the ceiling
+    // here, as part of the stop: no later tick need come to find a crossing in
+    // it (a crossing asks for the stop itself, and the request below is skipped).
     take_round(now_ns, true);
-    mark_phase("stop", now_ns);
-    if (auto requested = request_stop(now_ns); !requested.has_value()) {
-      return requested;
+    if (auto held = enforce_temperature(elapsed_ns, now_ns); !held.has_value()) {
+      return held;
+    }
+    if (!stop_requested_) {
+      mark_phase("stop", now_ns);
+      if (auto requested = request_stop(now_ns); !requested.has_value()) {
+        return requested;
+      }
     }
   }
-  const std::int64_t elapsed_ns = now_ns - started_.running_ns;
   reporter_->event(elapsed_ns, std::string{signal_name(signal)} + " received: stop requested");
-  phase_ = mixed::bounded("stopped by " + std::string{signal_name(signal)});
+  if (!temperature_stop_.has_value()) {
+    // The ceiling's own phase stays when it ended the run first: it outranks.
+    phase_ = mixed::bounded("stopped by " + std::string{signal_name(signal)});
+  }
   write_journal(elapsed_ns, true);
   return core::Ok{};
 }
@@ -1377,6 +1402,12 @@ core::Result<core::Ok, ControllerError> Run::enforce_temperature(std::int64_t el
     return stop_for_temperature(unwatched, now_ns);
   }
   if (sampling_.last_round_ns == temperature_checked_ns_) {
+    // No round since the last look: judged here, on the tick, so that rounds
+    // that do not come cannot leave the ceiling unwatched without a word.
+    if (const std::optional<TemperatureStop> starved = temperature_->starved(now_ns, elapsed_ns);
+        starved.has_value()) {
+      return stop_for_temperature(*starved, now_ns);
+    }
     return core::Ok{};
   }
   temperature_checked_ns_ = sampling_.last_round_ns;
@@ -1429,7 +1460,7 @@ void Run::begin_telemetry() {
     return;
   }
   sampling_.enabled = true;
-  sampling_.interval_ns = options_->sample_interval_ns;
+  sampling_.interval_ns = sampling_interval_ns(*options_, *config_);
   sampling_live_ = true;
   // Before the first fork: the baseline every counter's delta is taken from.
   take_round(started_.running_ns, true);
@@ -1446,7 +1477,7 @@ void Run::take_round(std::int64_t now_ns, bool force) {
   if (taken && now_ns <= sampling_.last_round_ns) {
     return;
   }
-  if (taken && !force && now_ns - sampling_.last_round_ns < options_->sample_interval_ns) {
+  if (taken && !force && now_ns - sampling_.last_round_ns < sampling_.interval_ns) {
     return;
   }
   const auto answer = options_->sampler->round(now_ns);
@@ -1620,6 +1651,21 @@ core::Result<RunReport, ControllerError> Run::execute() {
   std::string watching;
   if (temperature_.has_value()) {
     watching = temperature_->describe_sensors();
+    if (sampling_.interval_ns < options_->sample_interval_ns) {
+      // The interval asked for is not the one kept: say so beside the ceiling
+      // that is the reason, with the two numbers.
+      // Named, and appended one at a time: no temporary string is alive across a
+      // call that can throw (journal section 1.13).
+      const std::string kept =
+          core::to_string(core::Duration{sampling_.interval_ns / kNanosecondsPerMillisecond});
+      const std::string asked = core::to_string(
+          core::Duration{options_->sample_interval_ns / kNanosecondsPerMillisecond});
+      watching += "; sampling every ";
+      watching += kept;
+      watching += ", not the ";
+      watching += asked;
+      watching += " asked for";
+    }
   }
   plan.limits = limit_statuses(*config_, options_->budget, options_->budget_unread, watching);
   if (options_->topology != nullptr) {

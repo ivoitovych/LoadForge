@@ -25,6 +25,9 @@
 #include "main/cli.hpp"
 #include "support/fake_syscalls.hpp"
 #include "unit/controller/machine_tree.hpp"
+#include "verification/record.hpp"
+#include "worker/frames.hpp"
+#include "worker/ipc/record.hpp"
 #include "workloads/registry/registry.hpp"
 
 namespace loadforge::cli {
@@ -793,6 +796,103 @@ TEST(ExploreSignals, ASearchNobodyInterruptsIsAsItWasAndLeavesTheSignalsAsItFoun
   EXPECT_FALSE(contains(search.out.str(), "stopped by SIG"));
   EXPECT_TRUE(search.syscalls.signals_diverted().empty());
   EXPECT_EQ(search.syscalls.signals_defaulted(), (std::vector<int>{SIGCHLD, SIGINT, SIGTERM}));
+}
+
+/// What a verified worker sends when a unit of sort came out wrong.
+std::string a_wrong_result_frame() {
+  verification::ExactBitCorruption record;
+  record.provenance.workload = "sort";
+  record.provenance.iteration = 3;
+  record.provenance.logical_cpu = 0;
+  record.check = "decoded output against input";
+  auto encoded = ipc::encode(verification::kErrorRecordFrameType,
+                             verification::encode(verification::ErrorRecord{record}));
+  EXPECT_TRUE(encoded.has_value());
+  std::string text;
+  for (const std::byte byte : encoded.value()) {
+    text.push_back(static_cast<char>(std::to_integer<unsigned char>(byte)));
+  }
+  return text;
+}
+
+constexpr int kRecordRead0 = 200;
+/// With the signals installed, the self-pipe holds 200 and 201.
+constexpr int kRecordReadAfterSignals = 202;
+
+TEST(ExploreSignals, AWrongResultFoundBeforeTheSignalIsTheOutcomeAndSaidSo) {
+  for (const int signal : {SIGINT, SIGTERM}) {
+    Searching search;
+    search.syscalls.script_forks({{1001, 0}});
+    search.syscalls.script_nonblocking_reaps({{platform::Reaped{1001, 0}, 0}});
+    bool raised = false;
+    search.syscalls.on_poll([&](int) {
+      if (!raised && search.syscalls.fork_count() > 0) {
+        search.syscalls.deliver_to_pipe(kRecordReadAfterSignals, a_wrong_result_frame());
+        raised = search.syscalls.raise_diverted(signal);
+      }
+    });
+
+    const int code = search.run_stoppable(Searching::config("memory.available:min:lower"));
+
+    EXPECT_EQ(code, 5) << "a finding outranks the signal";
+    EXPECT_TRUE(contains(search.out.str(), "the search was stopped by "));
+    EXPECT_TRUE(contains(search.err.str(), "had found 1 wrong result(s) before it was ended"))
+        << search.err.str();
+    EXPECT_EQ(search.runner->trials_started(), 1U) << "no trial was started after it";
+  }
+}
+
+/// A gauge in degrees Celsius that reads 55, then 70, and at the second reading the
+/// worker has sent a wrong result and leaves: the machine got hot in a trial that had found
+/// something.
+class HotAfterAFinding final : public telemetry::Source {
+ public:
+  static inline testing::FakeSyscalls* machine = nullptr;
+  [[nodiscard]] std::string_view name() const noexcept override { return "level"; }
+  std::vector<telemetry::MetricStatus> probe() override {
+    return {{telemetry::Metric{"level.reading", telemetry::Unit::kCelsius, telemetry::Kind::kGauge,
+                               telemetry::Scope::kPackage, 0, std::nullopt, "test"},
+             std::nullopt}};
+  }
+  void sample(std::vector<telemetry::Reading>& out) override {
+    ++reads_;
+    out.emplace_back(telemetry::Gauge{reads_ == 1 ? 55.0 : 70.0});
+    if (reads_ == 2) {
+      machine->deliver_to_pipe(kRecordRead0, a_wrong_result_frame());
+      machine->script_nonblocking_reaps({{platform::Reaped{1001, 0}, 0}});
+    }
+  }
+
+ private:
+  int reads_ = 0;
+};
+
+TEST(ExploreCeiling, AWrongResultFoundBeforeTheCeilingEndedTheTrialIsExitFiveAndNoTrialFollows) {
+  Searching search;
+  TrialOptions options = search.options;
+  options.max_temperature_c = 70;
+  HotAfterAFinding::machine = &search.syscalls;
+  options.sources = [](platform::Syscalls& /*s*/, platform::FileSystem& /*f*/,
+                       const MachineRoots& /*r*/) {
+    std::vector<std::unique_ptr<telemetry::Source>> sources;
+    sources.push_back(std::make_unique<HotAfterAFinding>());
+    return sources;
+  };
+  auto made = ControllerTrialRunner::create(search.syscalls, search.snapshot, search.registry,
+                                            std::move(options));
+  ASSERT_TRUE(made.has_value()) << made.error().detail;
+  search.runner = std::move(made).value();
+  search.syscalls.script_forks({{1001, 0}});
+  explore::SearchConfig config =
+      Searching::config("level.reading:max:higher", {"--duration", "5s"});
+
+  EXPECT_EQ(search.run(std::move(config)), 5) << "not the 3 of a trial that did not run";
+  EXPECT_TRUE(contains(search.err.str(), "the trial was ended by the temperature ceiling"))
+      << search.err.str();
+  EXPECT_TRUE(contains(search.err.str(), "had found 1 wrong result(s) before it was ended"))
+      << search.err.str();
+  EXPECT_EQ(search.runner->trials_started(), 1U) << "the search did not go on";
+  HotAfterAFinding::machine = nullptr;
 }
 
 class ExploreSignalsInstallPipe : public ::testing::TestWithParam<int> {};

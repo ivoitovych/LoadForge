@@ -409,7 +409,7 @@ TEST(SummaryTextTest, ARunTheCeilingEndedSaysSoRightBelowItsVerdict) {
             "telemetry: not sampled\n");
 }
 
-TEST(SummaryTextTest, ARunASignalStoppedSaysSoAndWhichExitCodeThatIs) {
+TEST(SummaryTextTest, ARunASignalStoppedSaysSoAndNamesNoExitCode) {
   const mocks::MockTimeline timeline;
   const mocks::MockSummarizer summarizer;
   controller::RunReport report;
@@ -418,14 +418,13 @@ TEST(SummaryTextTest, ARunASignalStoppedSaysSoAndWhichExitCodeThatIs) {
   result.verdict = results::Verdict::kClean;
   EXPECT_EQ(summary_text(result, report, timeline, summarizer, {}),
             "verdict: clean\n"
-            "the run was stopped by SIGINT: its exit code is 130\n"
+            "the run was stopped by SIGINT\n"
             "telemetry: not sampled\n");
   report.stop_signal = SIGTERM;
   report.stop_forced = true;
   EXPECT_EQ(summary_text(result, report, timeline, summarizer, {}),
             "verdict: clean\n"
-            "the run was stopped by SIGTERM; a later signal killed the workers at once: its "
-            "exit code is 143\n"
+            "the run was stopped by SIGTERM; a later signal killed the workers at once\n"
             "telemetry: not sampled\n");
 }
 

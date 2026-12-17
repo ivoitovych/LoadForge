@@ -111,6 +111,16 @@ class TemperatureWatch {
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   [[nodiscard]] Observation observe(std::int64_t round_ns, std::int64_t elapsed_ns);
 
+  /// Whether the ceiling has gone unread for longer than the allowance as of
+  /// `now_ns`, judged on the controller's tick and not on a round: a watch that
+  /// waits for the next round to find out that none came would never find out.
+  /// The stop is kUnwatched; `observe` reaches the same verdict for a round that
+  /// came and read nothing.
+  // Two times on two clocks, named for what they are.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  [[nodiscard]] std::optional<TemperatureStop> starved(std::int64_t now_ns,
+                                                       std::int64_t elapsed_ns) const;
+
  private:
   const telemetry::TimelineView* view_;
   std::int64_t ceiling_c_;

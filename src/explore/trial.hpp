@@ -113,6 +113,11 @@ enum class TrialFault : std::uint8_t { kCandidate, kMetricUnavailable, kRun };
 struct TrialError {
   TrialFault fault = TrialFault::kRun;
   std::string detail;
+  /// The trial ended because a signal asked for the end of the search, and for
+  /// no other reason: the search takes it as that stop and not as a fault. A
+  /// runner that failed of something else says false, whatever signal may be
+  /// pending, and the search keeps the failure.
+  bool cancelled = false;
 };
 
 /// Runs trials, one at a time.

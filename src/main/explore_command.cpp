@@ -749,6 +749,13 @@ int exit_code_for(const explore::ExploreError& error) noexcept {
   return kRefused;
 }
 
+/// A trial that a signal or the ceiling ended, after it had found a wrong result, ends the
+/// command with that finding: 5 outranks everything but the exit of a worker that could not
+/// exec, as it does for stress (the trial had no score, and the finding is not its failure).
+int cut_short_code(const ControllerTrialRunner& runner, int code) {
+  return runner.cut_short_finding().has_value() ? kExitFault : code;
+}
+
 // The two streams are the command's standard output and error, in the order every command
 // of this build takes them.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -761,10 +768,15 @@ int run_explore(ControllerTrialRunner& runner, explore::SearchConfig config, std
   if (!searched.has_value()) {
     const explore::ExploreError& error = searched.error();
     err << "loadforge: explore: " << explore::describe(error.fault) << ": " << error.detail << "\n";
-    return exit_code_for(error);
+    return cut_short_code(runner, exit_code_for(error));
   }
   out << render_report(searched.value());
-  return exit_code_for(searched.value());
+  if (const std::optional<std::string>& found = runner.cut_short_finding(); found.has_value()) {
+    // The search ended by a signal and reports what it measured; the trial the
+    // signal cut short is not in that report, so its finding is said here.
+    err << "loadforge: explore: " << found.value() << "\n";
+  }
+  return cut_short_code(runner, exit_code_for(searched.value()));
 }
 
 int run_explore_stoppable(ControllerTrialRunner& runner, controller::StopSignals& stop,

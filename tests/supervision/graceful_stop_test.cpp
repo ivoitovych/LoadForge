@@ -214,7 +214,7 @@ void expect_a_run_that_reported(RunningBinary& run, std::optional<int> status,
   EXPECT_TRUE(contains(console, name + " received: stop requested")) << console;
   EXPECT_TRUE(contains(console, "run ended after")) << "the console report: " << console;
   EXPECT_TRUE(contains(console, "stopped by " + name)) << console;
-  EXPECT_TRUE(contains(console, "its exit code is " + std::to_string(code))) << console;
+  EXPECT_FALSE(contains(console, "its exit code is")) << "the console names no code: " << console;
   EXPECT_TRUE(contains(console, "result written: ")) << console;
   EXPECT_FALSE(contains(console, "ended abnormally")) << console;
 

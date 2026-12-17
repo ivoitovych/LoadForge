@@ -178,12 +178,31 @@ struct Pacing {
   std::int64_t settle_interval_ns = 0;
 };
 
+/// What a trial found before a signal or the ceiling ended it: the wrong results
+/// its workers had sent, in words; nothing when there were none. The load window
+/// of such a trial is cut short, so what the timeline says (corrected errors) is
+/// not looked at: it would be a count over a window nobody asked for.
+std::optional<std::string> finding_of(const controller::RunReport& report, const std::string& id) {
+  const std::uint64_t wrong = controller::wrong_result_count(report);
+  if (wrong == 0) {
+    return std::nullopt;
+  }
+  std::string text = "trial ";
+  text += id;
+  text += " had found ";
+  const std::string count = std::to_string(wrong);
+  text += count;
+  text += " wrong result(s) before it was ended, and that is the outcome";
+  return text;
+}
+
 std::size_t capacity_for(const Candidate& candidate, const controller::RunOptions& options,
-                         const Pacing& pacing) {
+                         const config::Config& config, const Pacing& pacing) {
   const std::int64_t run_ns = candidate.duration_ns + options.grace.stop_ns +
                               options.grace.kill_ns + options.stale_after_ns;
   const std::size_t bound = pacing.series;
-  std::size_t capacity = timeline_capacity(RunShape{run_ns, options.sample_interval_ns, bound});
+  std::size_t capacity =
+      timeline_capacity(RunShape{run_ns, controller::sampling_interval_ns(options, config), bound});
   if (candidate.settle.has_value()) {
     capacity +=
         timeline_capacity(RunShape{candidate.settle->max_ns, pacing.settle_interval_ns, bound});
@@ -310,7 +329,37 @@ std::optional<int> ControllerTrialRunner::worker_exit_code() const noexcept {
   return worker_exit_code_;
 }
 
+const std::optional<std::string>& ControllerTrialRunner::cut_short_finding() const noexcept {
+  return cut_short_finding_;
+}
+
 std::size_t ControllerTrialRunner::trials_started() const noexcept { return trials_; }
+
+explore::TrialError ControllerTrialRunner::cut_short(const controller::RunReport& report,
+                                                     const std::string& id) {
+  // A load cut short is not the load the candidate was asked to carry, so it
+  // has no score; the search sees a signal for itself and reports what it
+  // measured before this trial, and a machine at its ceiling is not the place
+  // for the next candidate. What the trial found before it was cut short is
+  // not lost with it: the command ends with the finding (exit 5).
+  cut_short_finding_ = finding_of(report, id);
+  std::string detail = "the trial was ";
+  if (report.temperature_stop.has_value()) {
+    // The ceiling is named first, as 7 outranks the signal.
+    detail += "ended by the temperature ceiling: ";
+    detail += controller::describe(*report.temperature_stop);
+  } else {
+    detail += controller::describe_stop_signal(report);
+  }
+  if (cut_short_finding_.has_value()) {
+    detail += "; ";
+    detail += *cut_short_finding_;
+  }
+  TrialError error = refuse(TrialFault::kRun, std::move(detail));
+  // The signal is the whole reason only when the ceiling did not also end it.
+  error.cancelled = !report.temperature_stop.has_value();
+  return error;
+}
 
 core::Result<TrialOutcome, TrialError> ControllerTrialRunner::run(const Candidate& candidate) {
   if (auto refused = check_candidate(candidate, registry_->names(), allowed_cpus_);
@@ -368,7 +417,7 @@ core::Result<TrialOutcome, TrialError> ControllerTrialRunner::run(const Candidat
           : kSettleFloorNs;
   auto made = make_rig(
       *syscalls_, files_, options_.roots,
-      capacity_for(candidate, options,
+      capacity_for(candidate, options, config,
                    Pacing{series_bound(machine_->cpus.logical_cpu_count()), settle_interval_ns}),
       options_.sources);
   if (!made.has_value()) {
@@ -413,17 +462,8 @@ core::Result<TrialOutcome, TrialError> ControllerTrialRunner::run(const Candidat
                   "this process is a worker whose exec failed: it must exit with " +
                       std::to_string(*report.worker_exit_code));
   }
-  if (report.stop_signal.has_value()) {
-    // As for the ceiling: a load cut short has no score. The search sees the
-    // signal for itself, and reports what it measured before this trial.
-    return refuse(TrialFault::kRun, "the trial was " + controller::describe_stop_signal(report));
-  }
-  if (report.temperature_stop.has_value()) {
-    // A load cut short is not the load the candidate was asked to carry, so it
-    // has no score; and the machine is hot, so the search does not go on.
-    std::string detail = "the trial was ended by the temperature ceiling: ";
-    detail += controller::describe(*report.temperature_stop);
-    return refuse(TrialFault::kRun, std::move(detail));
+  if (report.stop_signal.has_value() || report.temperature_stop.has_value()) {
+    return cut_short(report, candidate.id);
   }
   if (report.sampling.fault.has_value()) {
     return refuse(TrialFault::kRun,
@@ -478,8 +518,10 @@ std::optional<TrialError> stop_asked(controller::StopSignals* stop) {
     return refuse(TrialFault::kRun, "settle: " + platform::describe(absorbed.error()));
   }
   if (const std::optional<int> signal = stop->first(); signal.has_value()) {
-    return refuse(TrialFault::kRun,
-                  "settle: stopped by " + std::string{controller::signal_name(*signal)});
+    TrialError stopped = refuse(
+        TrialFault::kRun, "settle: stopped by " + std::string{controller::signal_name(*signal)});
+    stopped.cancelled = true;
+    return stopped;
   }
   return std::nullopt;
 }

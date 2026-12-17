@@ -975,7 +975,7 @@ int run_stress(platform::Syscalls& syscalls, const config::Config& config,
     const std::int64_t run_ms = std::min(config.run.duration.count(), kLongestMilliseconds);
     const std::int64_t run_ns = (run_ms * kNanosecondsPerMillisecond) + options.grace.stop_ns +
                                 options.grace.kill_ns + options.stale_after_ns;
-    const RunShape shape{run_ns, options.sample_interval_ns,
+    const RunShape shape{run_ns, controller::sampling_interval_ns(options, config),
                          series_bound(snapshot.cpus.logical_cpu_count())};
     const std::size_t capacity = timeline_capacity(shape);
     auto made = make_rig(syscalls, machine, stress_options.roots, capacity, stress_options.sources);

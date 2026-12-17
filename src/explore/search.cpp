@@ -133,8 +133,9 @@ class Execution {
     if (!done) {
       // A reference that found something is a finding, as a candidate's trial is: what
       // was measured before it is still the answer to "what was found so far". So is
-      // what was measured before a signal asked for the end.
-      if (done.error().fault == ExploreFault::kReference || stopped_.has_value()) {
+      // what was measured before a signal asked for the end; but a trial that failed
+      // of something else while a signal was pending is that failure, and is returned.
+      if (done.error().fault == ExploreFault::kReference || cancelled_) {
         return report();
       }
       return done.error();
@@ -179,16 +180,26 @@ class Execution {
 
   core::Result<Measured, ExploreError> measure(const Candidate& candidate) {
     if (asked_to_stop()) {
+      cancelled_ = true;
       return make_error(ExploreFault::kTrial, "a signal asked for the end before " + candidate.id);
     }
     auto outcome = runner_->run(candidate);
     ++trials_;
     if (!outcome) {
-      if (asked_to_stop()) {
+      const bool signalled = asked_to_stop();
+      if (signalled && outcome.error().cancelled) {
         // The trial the signal ended: not a fault of the trial.
+        cancelled_ = true;
         return make_error(ExploreFault::kTrial, candidate.id + ": ended by the signal");
       }
       std::string detail = candidate.id + ": " + outcome.error().detail;
+      if (signalled) {
+        // Both are said: the fault is what the trial did, and a signal asking for
+        // the end is a fact of its own, not the cause of this.
+        detail += "; a stop signal (";
+        detail += std::to_string(stopped_.value_or(0));
+        detail += ") was also pending";
+      }
       ExploreError error = make_error(ExploreFault::kTrial, std::move(detail));
       error.trial = outcome.error().fault;
       return error;
@@ -476,6 +487,9 @@ class Execution {
   bool anchored_ = false;
   std::optional<Verdict> reference_stop_;
   std::optional<int> stopped_;
+  /// A trial was ended by the signal, or the signal came before it: the search
+  /// stops with what it measured and no fault.
+  bool cancelled_ = false;
   std::size_t pass_ = 0;
   std::size_t since_reference_ = 0;
   std::size_t trials_ = 0;
