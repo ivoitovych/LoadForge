@@ -103,7 +103,8 @@ struct CommandReport {
   std::uint64_t unacknowledged = 0;
   std::uint64_t dropped = 0;
 
-  [[nodiscard]] friend bool operator==(const CommandReport&, const CommandReport&) = default;
+  /// Defined once, in orchestration.cpp (docs/JOURNAL.md section 1.22).
+  friend bool operator==(const CommandReport& lhs, const CommandReport& rhs) noexcept;
 };
 
 [[nodiscard]] std::string describe(const CommandReport& commands);
@@ -247,7 +248,8 @@ struct RunReport {
   /// killed at once instead of being given their grace.
   bool stop_forced = false;
 
-  [[nodiscard]] friend bool operator==(const RunReport&, const RunReport&) = default;
+  /// Defined once, in orchestration.cpp (docs/JOURNAL.md section 1.22).
+  friend bool operator==(const RunReport& lhs, const RunReport& rhs) noexcept;
 };
 
 /// How many workers completed, and whether every one did. Free functions so

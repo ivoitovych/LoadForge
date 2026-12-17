@@ -61,8 +61,11 @@ std::optional<int> StopSignals::first() const noexcept {
 }
 
 std::optional<int> StopSignals::first_after_the_run(std::size_t already) {
-  if (read_fd_ >= 0 && absorb().value_or(0) > 0) {
-    release();
+  if (read_fd_ >= 0) {
+    const auto looked = absorb();
+    if (looked.has_value() && looked.value() > 0) {
+      release();
+    }
   }
   if (received_.size() <= already) {
     return std::nullopt;

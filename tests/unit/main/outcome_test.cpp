@@ -338,6 +338,25 @@ TEST(AfterIsolation, AMachineAtItsCeilingAtTheEndOfTheRunGetsNoReRuns) {
             "not performed: the last temperature reading of the run was too high");
 }
 
+TEST(AfterIsolation, ARunTheCeilingEndedSaysThatAndNotThatTheMachineWasHot) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  report.temperature_stop = a_stop();
+  IsolationGuards guards;
+  guards.held_off = "the machine was hot";
+  EXPECT_EQ(after_isolation(
+                report, &machine, isolator, rerunner, 5, reporter,
+                [&] { return exit_code_for(report, a_config()); }, guards),
+            kExitWrongResult);
+  EXPECT_EQ(rerunner.asked, 0);
+  EXPECT_NE(report.workers[0].findings[0].not_isolated.find("temperature ceiling"),
+            std::string::npos);
+}
+
 TEST(HotAtTheEnd, OnlyAReadingAtOrAboveTheCeilingInTheLastRoundHoldsTheReRunsOff) {
   mocks::MockTimeline timeline;
   telemetry::Metric metric{"thermal.package",
@@ -689,6 +708,10 @@ TEST(EndedBy, TheTimesOfTheDeadlineAndTheSignalAreWhatMakeTwoReportsDiffer) {
   second.stop_signal_at_ns = 1;
   EXPECT_NE(first, second);
   second.stop_signal_at_ns.reset();
+  second.deadline_at_ns.reset();
+  second.late_signal = 1;
+  EXPECT_NE(first, second);
+  second.late_signal.reset();
   second.deadline_at_ns = 1;
   EXPECT_NE(first, second);
 }

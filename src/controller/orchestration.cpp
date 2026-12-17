@@ -160,6 +160,20 @@ bool operator==(const SamplingReport& lhs, const SamplingReport& rhs) noexcept {
                   rhs.first_round_ns, rhs.last_round_ns, rhs.reaps, rhs.fault);
 }
 
+bool operator==(const CommandReport& lhs, const CommandReport& rhs) noexcept {
+  return std::tie(lhs.sent, lhs.done, lhs.refused, lhs.unacknowledged, lhs.dropped) ==
+         std::tie(rhs.sent, rhs.done, rhs.refused, rhs.unacknowledged, rhs.dropped);
+}
+
+bool operator==(const RunReport& lhs, const RunReport& rhs) noexcept {
+  return std::tie(lhs.workers, lhs.sampling, lhs.steps_run, lhs.journal, lhs.elapsed_ns,
+                  lhs.worker_exit_code, lhs.temperature_stop, lhs.stop_signal,
+                  lhs.stop_signal_at_ns, lhs.deadline_at_ns, lhs.late_signal, lhs.stop_forced) ==
+         std::tie(rhs.workers, rhs.sampling, rhs.steps_run, rhs.journal, rhs.elapsed_ns,
+                  rhs.worker_exit_code, rhs.temperature_stop, rhs.stop_signal,
+                  rhs.stop_signal_at_ns, rhs.deadline_at_ns, rhs.late_signal, rhs.stop_forced);
+}
+
 bool operator==(const JournalReport& lhs, const JournalReport& rhs) noexcept {
   return std::tie(lhs.enabled, lhs.entries, lhs.fault) ==
          std::tie(rhs.enabled, rhs.entries, rhs.fault);
