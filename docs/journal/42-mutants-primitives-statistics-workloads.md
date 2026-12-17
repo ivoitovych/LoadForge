@@ -24,7 +24,25 @@ The other ten were loops and comparisons of the kind that follow.
 Each is behaviour-preserving for the reason given.
 
 - **`abs(sum) >= abs(value)` (statistics).** For operands of equal size both orders give 0. It is written as the minimum and maximum by magnitude with a projection, so there is no comparison of ours to turn.
-- **`++generation_` (worker-executor).** An increment and a decrement are not told apart by anything, as the counter is only compared for change. It is one bit flipped per run. Behaviour is preserved because `run` returns only when every thread has taken the run's value, so no thread is a flip behind; the argument of claim 4 in the file is amended to say so.
+- **`++generation_` (worker-executor).** An increment and a decrement of a counter that is only compared for change cannot be told apart by any test, so the counter is one bit flipped by each run. The proof that one bit is enough follows.
+
+  *State.* `generation_` is a bool, written only by `run()` and read by the workers, always under `mutex_`. A worker keeps its own `seen`, the value it last acted on. A worker takes a run when `generation_ != seen` (and `stopping_` is false), and leaves its wait loop only on that condition, tested under `mutex_`.
+
+  *Invariant I(k).* When `run()` for run k returns, every worker's `seen` equals the value `generation_` took in run k, and every worker has added exactly one to `done_` for run k.
+
+  *Why it holds.* (1) `run()` sets `done_ = 0`, flips `generation_`, notifies, and then waits on `finished_` until `done_ == workers_.size()` (the `while (done_ != workers_.size())` loop, under `mutex_`). It cannot return earlier. (2) A worker adds one to `done_` only after leaving its wait loop, which needs `generation_ != seen`, and it sets `seen = generation_` in the same critical section, before it unlocks to run its indices. So the one addition per worker is preceded by `seen` being set to run k's value. (3) After adding, the worker returns to the wait loop with `seen == generation_`, so it does not add again until the next flip. (4) `done_` reaches `workers_.size()` only when each of the `workers_.size()` workers has added once: no worker adds twice in one run by (3), so none is missing. Hence I(k) at the return of `run()`.
+
+  *No thread is ever two flips behind.* Run k+1 flips `generation_` only after run k returned (the pool has one caller at a time, as before this change). By I(k) every worker's `seen` is run k's value, so after the flip `generation_ != seen` for every worker, and each takes run k+1. A bool would fail only if a worker's `seen` were the value from run k-1 when run k+1 flips (the bit would then have returned to it), and I(k) rules that out.
+
+  *The first run.* A worker sets `seen = generation_` in the critical section in which it reports (`worker.reported = true` and `seen` are under one hold of `mutex_`), and the factory returns only after it has waited on `reported_` for every worker, which needs `mutex_`. So when the first `run()` can be called every worker has `seen == false` (the initial value) and is in its wait loop or about to enter it, with the lock released only inside `wait`. The first flip makes `generation_ == true != seen`.
+
+  *A spurious wake-up.* The wait is `while (generation_ == seen && !stopping_) wait(lock)`: a wake-up with neither condition changed re-tests it and waits again, and does not touch `done_`.
+
+  *A wake-up that the flip and `stopping_` both cause, and shutdown.* The destructor sets `stopping_` under `mutex_` and notifies all, with no run in progress (it is called by the owner of the pool, and `run()` is blocking). A worker leaves on `stopping_` before it tests `generation_`, and a worker that is already outside its wait loop (none is, with no run in progress) would see `stopping_` at its next test. A `run()` with `count == 0` returns before touching any state, so it flips nothing.
+
+  *What is not claimed.* Two threads calling `run()` at once were not supported before this change and are not now (`done_` and the task fields are shared). The change does not alter this.
+
+  The unit, integration and soak tests of the executor were also run under ThreadSanitizer (see the report of this change for the counts).
 - **A loop bound one too far in the handoff (atomic).** It is an iota range.
 - **The prefix sum of the cell counts (particles).** `std::exclusive_scan`: the extra cell the mutant included is overwritten at the end by the shift that follows.
 - **The padding of the coordinate arrays (particles).** `ranges::fill` of the last `kMaxLanes` entries.
