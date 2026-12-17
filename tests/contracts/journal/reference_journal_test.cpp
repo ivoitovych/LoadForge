@@ -145,6 +145,9 @@ class ReferenceWriter final : public journal::Writer {
         entry.workload.size() > journal::kMaxLabelBytes) {
       return JournalError{JournalFault::kTooLarge, "a label is too long"};
     }
+    if (entry.elapsed_ns < 0) {
+      return JournalError{JournalFault::kInvalid, "elapsed_ns is negative"};
+    }
     return storage_->append(record(encode(entry)));
   }
   core::Result<core::Ok, JournalError> sync() override {
@@ -244,6 +247,7 @@ TEST(JournalDefinition, FaultAndEndingWords) {
   EXPECT_EQ(describe(JournalFault::kTooLarge), "entry too large");
   EXPECT_EQ(describe(JournalFault::kNotEmpty), "journal already written");
   EXPECT_EQ(describe(JournalFault::kClosed), "journal closed");
+  EXPECT_EQ(describe(JournalFault::kInvalid), "entry invalid");
   EXPECT_EQ(describe(static_cast<JournalFault>(9)), "unrecognised journal fault");
   EXPECT_EQ(describe(Ending::kEmpty), "empty");
   EXPECT_EQ(describe(Ending::kTerminated), "ended cleanly");

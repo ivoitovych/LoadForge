@@ -206,7 +206,9 @@ TYPED_TEST_P(JournalContract, AnEntryTheReaderWouldRefuseIsRefusedAndWritesNothi
   const std::size_t before = storage.bytes().size();
   journal::Entry entry = journal_suite::entries()[0];
   entry.elapsed_ns = -1;
-  EXPECT_FALSE(writer.value()->append(entry).has_value());
+  const auto refused = writer.value()->append(entry);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().fault, journal::JournalFault::kInvalid);
   EXPECT_EQ(storage.bytes().size(), before);
   ASSERT_TRUE(writer.value()->close().has_value());
   EXPECT_EQ(this->replayed(storage.bytes()).ending, Ending::kTerminated);
