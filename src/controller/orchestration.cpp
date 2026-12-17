@@ -395,6 +395,8 @@ class Run {
   /// the first one's number, and whether the workers were killed for a later.
   std::size_t signals_handled_ = 0;
   std::optional<int> stop_signal_;
+  std::optional<std::int64_t> stop_signal_at_ns_;
+  std::optional<std::int64_t> deadline_at_ns_;
   bool stop_forced_ = false;
   /// The monotonic time of the latest clock reading the loop made, so that the
   /// sampling and the reaping use the reading the tick already took and add no
@@ -683,6 +685,7 @@ core::Result<core::Ok, ControllerError> Run::tick() {
       return requested;
     }
     reporter_->event(elapsed_ns, "deadline reached: stop requested");
+    deadline_at_ns_ = elapsed_ns;
     phase_ = "stop";
     write_journal(elapsed_ns, true);
   }
@@ -1025,6 +1028,7 @@ core::Result<core::Ok, ControllerError> Run::stop_for_signal(int signal) {
   const std::int64_t now_ns = clock_running_ns_;
   stop_signal_ = signal;
   const std::int64_t elapsed_ns = now_ns - started_.running_ns;
+  stop_signal_at_ns_ = elapsed_ns;
   if (!stop_requested_) {
     // As the deadline does it: the round that closes the phase the stop ends,
     // the mark that opens the next, the request. The closing round is the last
@@ -1581,6 +1585,8 @@ core::Result<RunReport, ControllerError> Run::finish() {
   report.steps_run = steps_run_;
   report.temperature_stop = temperature_stop_;
   report.stop_signal = stop_signal_;
+  report.stop_signal_at_ns = stop_signal_at_ns_;
+  report.deadline_at_ns = deadline_at_ns_;
   report.stop_forced = stop_forced_;
   // The last word of the journal: every worker is gone.
   phase_ = "done";

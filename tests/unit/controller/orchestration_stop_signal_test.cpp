@@ -156,6 +156,8 @@ TEST(OrchestrationStopSignalTest, SigintStopsEveryWorkerAsTheDeadlineDoesAndTheR
   ASSERT_TRUE(report.stop_signal.has_value());
   EXPECT_EQ(*report.stop_signal, SIGINT);
   EXPECT_FALSE(report.stop_forced);
+  EXPECT_TRUE(report.stop_signal_at_ns.has_value()) << "when it was taken up";
+  EXPECT_FALSE(report.deadline_at_ns.has_value()) << "the deadline never came";
   EXPECT_EQ(describe_stop_signal(report), "stopped by SIGINT");
   EXPECT_TRUE(run.reporter.told("SIGINT received: stop requested"));
   EXPECT_FALSE(run.reporter.told("deadline reached")) << "long before it";
@@ -371,6 +373,8 @@ TEST(OrchestrationStopSignalTest, ASignalAfterTheDeadlineHasAskedDoesNotAskTheWo
   EXPECT_EQ(result.value().workers[0].commands.sent, 1U) << "asked once, by the deadline";
   EXPECT_EQ(result.value().workers[1].commands.sent, 1U);
   EXPECT_TRUE(run.reporter.told("deadline reached: stop requested"));
+  EXPECT_TRUE(result.value().deadline_at_ns.has_value()) << "the deadline was reached first";
+  EXPECT_TRUE(result.value().stop_signal_at_ns.has_value());
 }
 
 TEST(OrchestrationStopSignalTest, TheJournalSaysWhichSignalStoppedTheRunAndEndsWithDone) {

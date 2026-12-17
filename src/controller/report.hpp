@@ -231,6 +231,13 @@ struct RunReport {
   /// this report is what it had measured when the workers were gone.
   // NOLINTNEXTLINE(readability-redundant-member-init)
   std::optional<int> stop_signal{};
+  /// When the first signal was taken up and the deadline reached, into the run
+  /// (the controller's elapsed time); with the ceiling's own `at_ns` they say
+  /// which cause came first.
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::optional<std::int64_t> stop_signal_at_ns{};
+  // NOLINTNEXTLINE(readability-redundant-member-init)
+  std::optional<std::int64_t> deadline_at_ns{};
   /// A second signal came while the workers were being stopped, and they were
   /// killed at once instead of being given their grace.
   bool stop_forced = false;

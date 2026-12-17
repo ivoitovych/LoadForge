@@ -82,3 +82,5 @@ As for the ceiling (34a D8): the result schema has no run-level field for why a 
 - `stress` does not read the pipe after the last tick, so a signal that arrives in the few milliseconds between the last reap and the release is dropped.
 - A stop at the very start (a signal pending when the workers are about to be forked) stops the run at its first tick, after the workers exist; it does not skip the fork.
 - The project still needs an outside reviewer.
+
+**Answered 2026-12-17:** the question of D6 about a run-level reason is answered by `ended_by` of result schema 4 (`docs/journal/39-ended-by.md`); the verdict stays the checks'.

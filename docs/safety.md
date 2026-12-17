@@ -87,8 +87,8 @@ seconds into a 60 s run of two `sort` workers:
 run ended after 3.552 s: 2 of 2 worker(s) completed
   ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run
 ...
+run: ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run (60.000 s requested)
 verdict: clean
-ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run
 ...
 $ echo $?
 7
@@ -104,11 +104,11 @@ $ echo $?
   complete (3) and a check not made (6), because the stop is why they happened. Only a fault
   (5) outranks it: a wrong result found before the stop is still the thing to read first.
   The `verdict:` line is the checks' and says nothing of the stop (a stopped run can be
-  `clean` and exit 7); the line under it does, and so does the exit code.
+  `clean` and exit 7); the `run:` line above it does, and so does the exit code.
 - The console says which sensor, what it read, the ceiling and when (above, twice: when it
-  happened and in the summary). The result files say it in every worker's `termination`
-  (the result schema has no field for a reason to end, so each worker's account of how it
-  ended carries it). The crash journal, when one is open, has an entry at the stop whose
+  happened and in the summary). The result files say it in `ended_by` (result schema 4: the
+  code `temperature_ceiling`, the sensor, the reading, the ceiling and when) and, still, in
+  every worker's `termination`. The crash journal, when one is open, has an entry at the stop whose
   phase is `ceiling 90 C reached: thermal.package 0 (hwmon:coretemp)` and whose temperature
   is the reading:
 
@@ -240,8 +240,8 @@ $ kill -INT $!         # after 4 s
 [4.050 s] worker 1 (pid 6720): exited with code 0
 run ended after 4.050 s: 2 of 2 worker(s) completed
   stopped by SIGINT
+run: ended by SIGINT, 3.966 s into the run (60.000 s requested)
 verdict: clean
-the run was stopped by SIGINT
 result written: out/run.json
 $ loadforge journal j
 journal j: ended cleanly; 3 entries
@@ -254,9 +254,9 @@ interrupt still sees one. When several things apply the first of 5, 7, 4, 130 or
 code: a fault found before the stop (5) and the temperature ceiling (7) outrank it, and so does a
 result file that could not be written (4), which the signal does not tell; it outranks a worker
 that did not complete (3) and a check not made (6), which the stop causes. As for the ceiling, the
-`verdict:` line is the checks' alone (a stopped run can be `clean`), and the line under it, the exit
-code and every worker's `termination` in the result files say the run was cut short. The line
-under the verdict gives the reason and not a code, because the code is settled after it is
+`verdict:` line is the checks' alone (a stopped run can be `clean`), and the `run:` line above it,
+the exit code, `ended_by` in the result files and every worker's `termination` say the run was cut
+short. The `run:` line gives the reason and not a code, because the code is settled after it is
 printed (a finding, the ceiling or a result that cannot be written outranks the signal's);
 `echo $?` has the code.
 
@@ -384,10 +384,17 @@ $ loadforge stress --test sort --duration 2s
 ...
 run ended after 2.238 s: 4 of 4 worker(s) completed
 ...
+run: ended by the deadline (2.000 s requested)
 verdict: clean
 $ echo $?
 0
 ```
+
+The `run:` line says why the run ended and whether it lasted as long as it was asked to (`the
+deadline`, a signal, the temperature ceiling, or every worker having left); the verdict says what
+was checked, and the two are separate statements: a run stopped at 3 s of 60 whose every unit was
+checked is `clean`, and its `run:` line says it was not a run of 60 s. The same two are
+`ended_by` and `verdict` in the result files.
 
 The verdict is one of `clean`, `corrected errors`, `incomplete`, `findings`. A run with a
 verified workload exits 0 only when the verdict is `clean`; a run of unverified (`null`)

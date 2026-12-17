@@ -87,6 +87,15 @@ inline constexpr int kExitSignalBase = 128;
 /// temperature ceiling, still outrank the failure to write about them.
 [[nodiscard]] int with_output_failure(int code) noexcept;
 
+/// Whether the temperature ceiling or a signal ended the run before its deadline
+/// (a run whose workers all left is not that: it has no stop to explain).
+[[nodiscard]] bool ended_early(const controller::RunReport& report) noexcept;
+
+/// Why the run ended, from what the report recorded: the cause seen first, the
+/// others that followed in its words. A report with no cause at all is a run
+/// whose workers had all left before the deadline.
+[[nodiscard]] results::EndedBy ended_by_of(const controller::RunReport& report);
+
 /// The report in the results' types: one WorkloadResult per verifying worker,
 /// one WorkerResult per worker. The telemetry, signature and fingerprint are
 /// left as they are; they are M3's.

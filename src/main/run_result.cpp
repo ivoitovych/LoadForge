@@ -125,18 +125,13 @@ std::string summary_text(const results::RunResult& result, const controller::Run
                          const statistics::Summarizer& summarizer,
                          const std::vector<results::FingerprintGap>& gaps) {
   std::ostringstream text;
+  // Why the run ended is a statement of its own, above the verdict: a run cut short is
+  // not a pass whatever its verdict says, and a verdict of clean says only that what was
+  // checked was right. No exit code is named: what the process exits with is chosen after
+  // this is printed (a finding makes it 5, the ceiling 7, a result that cannot be written 4).
+  text << "run: ended by " << result.ended_by.words << " (" << seconds(result.requested_duration_ns)
+       << " requested)\n";
   text << "verdict: " << results::describe(result.verdict) << "\n";
-  if (report.temperature_stop.has_value()) {
-    // A run cut short is not a pass whatever its verdict says.
-    text << "ended by the temperature ceiling: " << controller::describe(*report.temperature_stop)
-         << "\n";
-  }
-  if (report.stop_signal.has_value()) {
-    // As the ceiling's: a run cut short is not a pass whatever its verdict says. No exit
-    // code is named: what the process exits with is chosen after this is printed (a
-    // finding makes it 5, the ceiling 7, a result that cannot be written 4).
-    text << "the run was " << controller::describe_stop_signal(report) << "\n";
-  }
   const controller::SamplingReport& sampling = report.sampling;
   if (!sampling.enabled) {
     text << "telemetry: not sampled\n";

@@ -38,7 +38,7 @@ std::string written(const results::RunResult& run) {
 
 TEST(JsonWriterTest, TheSchemaVersionIsTheFirstFieldOfTheDocument) {
   const std::string text = written(rich_run());
-  EXPECT_EQ(text.rfind("{\n  \"schema_version\": 3,\n", 0), 0U) << text.substr(0, 60);
+  EXPECT_EQ(text.rfind("{\n  \"schema_version\": 4,\n", 0), 0U) << text.substr(0, 60);
   results::RunResult run = rich_run();
   run.schema_version = 4242;
   EXPECT_EQ(written(run).rfind("{\n  \"schema_version\": 4242,\n", 0), 0U);
@@ -49,6 +49,9 @@ TEST(JsonWriterTest, TheWholeResultIsValidJsonAndKeepsEverythingItHad) {
   EXPECT_EQ(doc.at("mode").text, "stress");
   EXPECT_EQ(doc.at("elapsed_ns").text, "3600000000000");
   EXPECT_EQ(doc.at("verdict").at("code").text, "findings");
+  EXPECT_EQ(doc.at("requested_duration_ns").text, "3600000000000");
+  EXPECT_EQ(doc.at("ended_by").at("code").text, "deadline");
+  EXPECT_EQ(doc.at("ended_by").at("words").text, "the deadline");
   EXPECT_EQ(doc.at("fingerprint").at("cpu_model").text, "Example CPU, \"quoted\"");
   EXPECT_EQ(doc.at("fingerprint").at("git_commit").text,
             "5782b0f3097691f095afb53d39bbf1e95e573e79");

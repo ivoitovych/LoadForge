@@ -20,6 +20,7 @@
 #include "controller/results/result.hpp"
 #include "core/duration.hpp"
 #include "main/cli.hpp"
+#include "main/outcome.hpp"
 #include "main/run_result.hpp"
 #include "platform/clock.hpp"
 #include "platform/fpenv/real_control.hpp"
@@ -462,7 +463,7 @@ core::Result<TrialOutcome, TrialError> ControllerTrialRunner::run(const Candidat
                   "this process is a worker whose exec failed: it must exit with " +
                       std::to_string(*report.worker_exit_code));
   }
-  if (report.stop_signal.has_value() || report.temperature_stop.has_value()) {
+  if (ended_early(report)) {
     return cut_short(report, candidate.id);
   }
   if (report.sampling.fault.has_value()) {

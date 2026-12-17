@@ -121,8 +121,9 @@ TEST(DocumentTest, TheSchemaVersionIsTheFirstMember) {
   EXPECT_EQ(document.as_object().keys.front(), "schema_version");
   EXPECT_EQ(document.as_object().values.front().as_unsigned(), kSchemaVersion);
   const std::vector<std::string> expected = {
-      "schema_version", "mode",      "elapsed_ns", "verdict", "fingerprint",
-      "capabilities",   "signature", "workloads",  "workers", "observers"};
+      "schema_version", "mode",      "elapsed_ns",  "requested_duration_ns",
+      "ended_by",       "verdict",   "fingerprint", "capabilities",
+      "signature",      "workloads", "workers",     "observers"};
   EXPECT_EQ(document.as_object().keys, expected);
 }
 
@@ -145,6 +146,52 @@ TEST(DocumentTest, TheVerdictIsStatedAsCodeAndWords) {
   const Node corrected = member(to_document(run), "verdict");
   EXPECT_EQ(member(corrected, "code").as_text(), "corrected_errors");
   EXPECT_EQ(member(corrected, "words").as_text(), "corrected errors");
+}
+
+TEST(DocumentTest, WhyTheRunEndedIsStatedBesideTheVerdictAndNotInIt) {
+  RunResult run = contracts::results_suite::clean_run();
+  run.requested_duration_ns = 60'000'000'000;
+  const Node document = to_document(run);
+  EXPECT_EQ(member(document, "requested_duration_ns").as_integer(), 60'000'000'000);
+  const Node deadline = member(document, "ended_by");
+  const std::vector<std::string> keys = {"code",   "words",   "signal",    "forced",  "at_ns",
+                                         "sensor", "celsius", "ceiling_c", "blind_ns"};
+  EXPECT_EQ(deadline.as_object().keys, keys);
+  EXPECT_EQ(member(deadline, "code").as_text(), "deadline");
+  EXPECT_EQ(member(deadline, "words").as_text(), "the deadline");
+  EXPECT_FALSE(member(deadline, "forced").as_bool());
+  for (const char* absent : {"signal", "at_ns", "sensor", "celsius", "ceiling_c", "blind_ns"}) {
+    EXPECT_EQ(member(deadline, absent).kind(), NodeKind::kNull) << absent;
+  }
+
+  run.ended_by.code = EndCode::kSignal;
+  run.ended_by.signal = 15;
+  run.ended_by.forced = true;
+  run.ended_by.at_ns = 3'000'000'000;
+  const Node signalled = member(to_document(run), "ended_by");
+  EXPECT_EQ(member(signalled, "code").as_text(), "signal");
+  EXPECT_EQ(member(signalled, "signal").as_unsigned(), 15U);
+  EXPECT_TRUE(member(signalled, "forced").as_bool());
+  EXPECT_EQ(member(signalled, "at_ns").as_integer(), 3'000'000'000);
+  EXPECT_EQ(member(to_document(run), "verdict").as_object().keys.size(), 2U)
+      << "the verdict is its own";
+
+  run.ended_by = EndedBy{};
+  run.ended_by.code = EndCode::kTemperatureCeiling;
+  run.ended_by.sensor = "thermal.core 3 (hwmon:coretemp)";
+  run.ended_by.celsius = 91.5;
+  run.ended_by.ceiling_c = 90;
+  EXPECT_EQ(member(member(to_document(run), "ended_by"), "sensor").as_text(),
+            "thermal.core 3 (hwmon:coretemp)");
+  EXPECT_EQ(member(member(to_document(run), "ended_by"), "celsius").as_real(), 91.5);
+  run.ended_by.code = EndCode::kTemperatureUnwatched;
+  run.ended_by.blind_ns = 5'000'000'000;
+  EXPECT_EQ(member(member(to_document(run), "ended_by"), "code").as_text(),
+            "temperature_unwatched");
+  EXPECT_EQ(member(member(to_document(run), "ended_by"), "blind_ns").as_integer(), 5'000'000'000);
+  run.ended_by.code = EndCode::kWorkersGone;
+  EXPECT_EQ(member(member(to_document(run), "ended_by"), "code").as_text(), "workers_gone");
+  EXPECT_EQ(code_name(static_cast<EndCode>(9)), "unrecognised");
 }
 
 TEST(DocumentTest, TheFingerprintNamesWhatIsAbsent) {

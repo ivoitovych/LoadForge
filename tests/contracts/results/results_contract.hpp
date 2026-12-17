@@ -50,6 +50,7 @@ inline results::RunResult clean_run() {
   results::RunResult run;
   run.mode = config::Mode::kStress;
   run.elapsed_ns = 3'600'000'000'000;
+  run.requested_duration_ns = run.elapsed_ns;  // ended_by is the deadline, as it is by default
   run.fingerprint.loadforge_version = "0.0.0-m2a";
   run.fingerprint.compiler = "gcc 13.3";
   run.fingerprint.flags = "-O2 -ffp-contract=off";

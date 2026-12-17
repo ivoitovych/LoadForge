@@ -169,7 +169,7 @@ loadforge journal run.journal                          # how a previous run ende
 ```
 
 A run prints, first, which telemetry this machine offers and why anything is absent; then
-a banner of what each worker will do; then the supervision of the run; then the verdict:
+a banner of what each worker will do; then the supervision of the run; then why it ended and the verdict:
 
 ```text
 loadforge 0.0.0-m2: stress for 2s with 4 worker(s)
@@ -180,8 +180,13 @@ run ended after 2.238 s: 4 of 4 worker(s) completed
   worker 0 (pid 7452): completed; exited with code 0; progress 5; stop requested
     verification: 5 unit(s) computed; the oracle checked 5 of them over 655360 sampled block(s) and found 0 wrong, 0 not checked; the input bracket covered 5 unit(s) and found 0 wrong
     findings: 0 wrong result(s), 0 check(s) not performed
+run: ended by the deadline (2.000 s requested)
 verdict: clean
 ```
+
+The `run:` line says why the run ended (the deadline, a signal, the temperature ceiling, or every
+worker having left) and the verdict says what was checked: a run stopped early can be `clean`, and
+the `run:` line is where its shortness shows (`ended_by` in the result files).
 
 A configuration file names the mode, the duration, optional limits and the workloads:
 

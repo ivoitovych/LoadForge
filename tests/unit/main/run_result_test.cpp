@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <optional>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "controller/results/aggregate.hpp"
+#include "main/outcome.hpp"
 #include "unit/controller/telemetry_mocks.hpp"
 
 namespace loadforge::cli {
@@ -387,10 +389,12 @@ TEST(SummaryTextTest, ARunWithoutTelemetrySaysSoAndOneWithoutEdacSaysNothingOfIt
   results::RunResult result;
   result.verdict = results::Verdict::kClean;
   const std::string text = summary_text(result, report, timeline, summarizer, {});
-  EXPECT_EQ(text, "verdict: clean\ntelemetry: not sampled\n");
+  EXPECT_EQ(
+      text,
+      "run: ended by the deadline (0.000 s requested)\nverdict: clean\ntelemetry: not sampled\n");
 }
 
-TEST(SummaryTextTest, ARunTheCeilingEndedSaysSoRightBelowItsVerdict) {
+TEST(SummaryTextTest, ARunTheCeilingEndedSaysSoRightAboveItsVerdict) {
   const mocks::MockTimeline timeline;
   const mocks::MockSummarizer summarizer;
   controller::RunReport report;
@@ -400,12 +404,14 @@ TEST(SummaryTextTest, ARunTheCeilingEndedSaysSoRightBelowItsVerdict) {
   stop.ceiling_c = 95;
   stop.at_ns = 2'250'000'000;
   report.temperature_stop = stop;
-  results::RunResult result;
+  config::Config config;
+  config.run.duration = std::chrono::milliseconds{60'000};
+  results::RunResult result = to_run_result(report, config);
   result.verdict = results::Verdict::kClean;
   EXPECT_EQ(summary_text(result, report, timeline, summarizer, {}),
+            "run: ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read "
+            "96.5 C, at or above the ceiling of 95 C, 2.250 s into the run (60.000 s requested)\n"
             "verdict: clean\n"
-            "ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 96.5 C, "
-            "at or above the ceiling of 95 C, 2.250 s into the run\n"
             "telemetry: not sampled\n");
 }
 
@@ -414,17 +420,23 @@ TEST(SummaryTextTest, ARunASignalStoppedSaysSoAndNamesNoExitCode) {
   const mocks::MockSummarizer summarizer;
   controller::RunReport report;
   report.stop_signal = SIGINT;
-  results::RunResult result;
+  report.stop_signal_at_ns = 3'966'000'000;
+  config::Config config;
+  config.run.duration = std::chrono::milliseconds{60'000};
+  results::RunResult result = to_run_result(report, config);
   result.verdict = results::Verdict::kClean;
   EXPECT_EQ(summary_text(result, report, timeline, summarizer, {}),
+            "run: ended by SIGINT, 3.966 s into the run (60.000 s requested)\n"
             "verdict: clean\n"
-            "the run was stopped by SIGINT\n"
             "telemetry: not sampled\n");
   report.stop_signal = SIGTERM;
   report.stop_forced = true;
+  result = to_run_result(report, config);
+  result.verdict = results::Verdict::kClean;
   EXPECT_EQ(summary_text(result, report, timeline, summarizer, {}),
+            "run: ended by SIGTERM, 3.966 s into the run; a later signal killed the workers at "
+            "once (60.000 s requested)\n"
             "verdict: clean\n"
-            "the run was stopped by SIGTERM; a later signal killed the workers at once\n"
             "telemetry: not sampled\n");
 }
 
