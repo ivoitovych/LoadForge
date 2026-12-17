@@ -93,6 +93,7 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       units: ${{ steps.units.outputs.units }}
+      runs: ${{ steps.runs.outputs.runs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: plan
@@ -189,6 +190,21 @@ jobs:
           )"
           echo "$units" | python3 -m json.tool
           echo "units=$units" >> "$GITHUB_OUTPUT"
+      - id: runs
+        # A run is one job: one test executable of a unit, or one slice of a
+        # heavy one (tools/mutation-slices.txt). A unit's executables used to
+        # be swept one after the other in one job, and the units with slow
+        # test programs (the workloads, some oracles) outran the hour: fft,
+        # graph, raytrace, sparse and stencil were cancelled at it, and sort,
+        # adaptive_mesh and one oracle's warm-up outran its two-minute bound.
+        # The runs of a unit are judged together afterwards, by the judge job.
+        env:
+          UNITS: ${{ steps.units.outputs.units }}
+        run: |
+          set -euo pipefail
+          runs="$(echo "$UNITS" | ./tools/mutation-shard.py runs)"
+          echo "$runs" | python3 -m json.tool
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
 
   mull:
     # At 100% coverage the coverage number stops carrying information: it can no
@@ -199,9 +215,13 @@ jobs:
     # GATE: zero unexplained surviving mutants (docs/PLAN.md §7.3). Enforced by
     # tools/mutation-gate.py, which also fails if Mull cannot run: a gate that
     # degrades to a no-op when its tool is missing is a green tick with nothing
-    # behind it. Each shard judges itself (--scope): its mutants must all lie in
-    # its own module, and it applies, and finds stale, only its own allowlist
-    # entries. The verdict job below fails the run if any shard did not pass.
+    # behind it. A unit is judged by the judge job below (--scope): its mutants
+    # must all lie in its own module, and it applies, and finds stale, only its
+    # own allowlist entries. THIS job runs Mull on one test executable of a unit,
+    # or one slice of a heavy one, and keeps the report (--collect): a mutant that
+    # this executable's tests miss may be killed by another's, so no run can say
+    # which mutants survive, only the judge, which sees them all. The verdict job
+    # fails the run if any run or any unit did not pass.
     #
     # The integration step below runs BEFORE the gate is pointed at the project's
     # own tests, and it is the more important of the two. The gate's fixture
@@ -216,24 +236,31 @@ jobs:
     #
     # STATUS: pinned (see env above) and scheduled weekly. A dispatch may name
     # another release, but only together with its own checksum.
-    name: zero unexplained surviving mutants (${{ matrix.unit.name }})
+    name: mutants of ${{ matrix.run.id }}
     needs: plan
     if: '!inputs.discover_pin'
     runs-on: ubuntu-24.04
-    # Each shard is estimated at about ten minutes, most of it installing and
-    # building (docs/JOURNAL.md §1.26). An hour is ample, and a shard that
-    # needs more has stalled: it fails at an hour instead of holding a runner
-    # for six.
+    # Set-up is a few minutes (the workflow's first scheduled run measured one to
+    # four), and a run is one executable's tests against every mutant of the
+    # unit: about (mutants) x (the executable's unmutated run) / 4, less what the
+    # first failing test saves (--gtest_fail_fast). A run that needs more than an
+    # hour has an executable that wants another slice in tools/mutation-slices.txt:
+    # it fails at the hour instead of holding a runner for six.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        unit: ${{ fromJSON(needs.plan.outputs.units) }}
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
     env:
-      UNIT: ${{ matrix.unit.name }}
-      UNIT_TARGETS: ${{ toJSON(matrix.unit.targets) }}
-      UNIT_SCOPES: ${{ toJSON(matrix.unit.scopes) }}
-      UNIT_EXCLUDES: ${{ toJSON(matrix.unit.excludes) }}
+      UNIT: ${{ matrix.run.unit }}
+      RUN_ID: ${{ matrix.run.id }}
+      TARGET: ${{ matrix.run.target }}
+      UNIT_SCOPES: ${{ toJSON(matrix.run.scopes) }}
+      UNIT_EXCLUDES: ${{ toJSON(matrix.run.excludes) }}
+      # GoogleTest's own sharding: this run's share of the executable's tests,
+      # every test in exactly one slice. One slice of one is no sharding.
+      GTEST_TOTAL_SHARDS: ${{ matrix.run.slices }}
+      GTEST_SHARD_INDEX: ${{ matrix.run.slice }}
     steps:
       - name: An overriding URL comes with its own checksum
         # The pin is used unless a dispatch supplies both. A URL alone would be
@@ -264,7 +291,7 @@ jobs:
         # swept by their own programs) is excluded.
         run: |
           set -euo pipefail
-          config="$RUNNER_TEMP/mull-$UNIT.yml"
+          config="$RUNNER_TEMP/mull-$RUN_ID.yml"
           python3 - > "$config" <<'PY'
           import json, os, pathlib
           meta = set("\\.+*?()|[]{}^$#&-~")
@@ -288,28 +315,20 @@ jobs:
           echo "MULL_CONFIG=$config" >> "$GITHUB_ENV"
       - env: { CC: clang-18, CXX: clang++-18 }
         run: cmake --preset debug -DCMAKE_CXX_FLAGS="-fpass-plugin=/usr/lib/mull-ir-frontend-18 -g -grecord-command-line"
-      - name: This unit's test executables
-        # Every executable that holds a test of the unit's modules, not the one
-        # program M1 had (M2a exit criterion 6): a mutant is compiled into each
+      - name: This run's test executable
+        # One executable of the unit (the units step of the plan chose which:
+        # every executable that holds a test of the unit's modules, not the one
+        # program M1 had, M2a exit criterion 6). A mutant is compiled into each
         # executable that links the code it sits in, and is killed when the
-        # tests of any of them detect it (tools/mutation-gate.py merges the
-        # runs by mutant). A unit with a test program of its own is swept by it
-        # (the units step of the plan, above), and by any other that holds tests
-        # of its modules; which those are follows from where the tests live
-        # (tools/mutation-shard.py unit-targets, run by the plan).
+        # tests of any of them detect it: the judge job merges the runs by
+        # mutant. Which executables hold the unit's tests follows from where the
+        # tests live (tools/mutation-shard.py unit-targets, run by the plan).
         run: |
           set -euo pipefail
-          targets="$(echo "$UNIT_TARGETS" | python3 -c 'import json,sys; print(*json.load(sys.stdin))')"
-          echo "$targets"
-          # Word splitting on purpose: one CMake target per word.
-          cmake --build --preset debug --target $targets
-          binaries=()
-          for target in $targets; do
-            path="$(find build/debug -type f -perm -u+x -name "$target" | head -n 1)"
-            [ -n "$path" ] || { echo "no executable was built for $target" >&2; exit 1; }
-            binaries+=("./$path")
-          done
-          printf '%s\n' "${binaries[@]}" > "$RUNNER_TEMP/binaries-$UNIT.txt"
+          cmake --build --preset debug --target "$TARGET"
+          path="$(find build/debug -type f -perm -u+x -name "$TARGET" | head -n 1)"
+          [ -n "$path" ] || { echo "no executable was built for $TARGET" >&2; exit 1; }
+          echo "./$path" > "$RUNNER_TEMP/binary.txt"
       - name: The gate agrees with the real Mull
         # Compiles a known-surviving mutant, runs Mull, and checks that the gate
         # parses the exact mutator identifier and that a reviewed key for one
@@ -322,14 +341,20 @@ jobs:
         # mutant leaves alive is the one thing Mull's timeout cannot reach
         # (tools/mutation-shard.py). This checks the name against what each
         # test really does, on this binary: the rest create no process, and
-        # each RealProcess* test creates one.
+        # each RealProcess* test creates one. Of this run's slice of the tests;
+        # the slices together are all of them.
         run: |
           set -euo pipefail
-          while read -r binary; do
-            echo "== $binary"
-            ./tools/mutation-shard.py check-processes "$binary"
-          done < "$RUNNER_TEMP/binaries-$UNIT.txt"
-      - name: Run mutants and enforce the gate
+          binary="$(cat "$RUNNER_TEMP/binary.txt")"
+          echo "== $binary, slice $GTEST_SHARD_INDEX of $GTEST_TOTAL_SHARDS"
+          ./tools/mutation-shard.py check-processes "$binary"
+      - name: Run mutants and keep the report
+        # Not judged here (--collect): the report is checked to be well-formed
+        # and in scope, and kept for the judge job, which sees every run of the
+        # unit. --gtest_fail_fast ends a mutant's run at its first failing test:
+        # a failed run is a killed mutant whichever test failed, and measured on
+        # the fft fault-injection tests it halved the run with the same report,
+        # mutant for mutant.
         run: |
           set -euo pipefail
           scope_args=()
@@ -337,37 +362,95 @@ jobs:
             scope_args+=(--scope "$path")
           done
           filter="$(./tools/mutation-shard.py gtest-filter)"
-          mapfile -t binaries < "$RUNNER_TEMP/binaries-$UNIT.txt"
-          ./tools/mutation-gate.py "${binaries[@]}" \
-            "${scope_args[@]}" --test-arg="--gtest_filter=$filter" 2>&1 | tee "$RUNNER_TEMP/gate.log"
-      - name: Report the verdict
+          ./tools/mutation-gate.py "$(cat "$RUNNER_TEMP/binary.txt")" --collect build/mutation \
+            "${scope_args[@]}" --test-arg="--gtest_filter=$filter" --test-arg=--gtest_fail_fast \
+            2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - name: Report the run
         if: always()
         run: |
           {
-            echo "### Mutation unit \`$UNIT\`"
-            sed 's/^/- /' "$RUNNER_TEMP/binaries-$UNIT.txt"
+            echo "### Mutation run \`$RUN_ID\`"
             echo '```'
-            grep -E '^(mutation gate|  (UNEXPLAINED|STALE|NOT-COVERED|MUTANT OUTSIDE))' \
+            grep -E '^mutation gate: (collected|FAILED|.* holds no mutant)' \
               "$RUNNER_TEMP/gate.log" || echo "the gate did not run"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: mutation-${{ matrix.unit.name }}
+          name: mutation-${{ matrix.run.id }}
           path: build/mutation/
           if-no-files-found: ignore
 
+  judge:
+    # One verdict per unit, from every run of it: the mutants that no executable
+    # of the unit killed, against the unit's allowlist entries. The runs are in
+    # the artifacts of the mull job; a unit with a run missing (a run failed, or
+    # its artifact was lost) is refused, since a survivor may be a mutant that
+    # the missing run killed, and a mutant may be missing from the list.
+    name: judge ${{ matrix.unit.name }}
+    needs: [plan, mull]
+    if: always() && !inputs.discover_pin && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        unit: ${{ fromJSON(needs.plan.outputs.units) }}
+    env:
+      UNIT: ${{ matrix.unit.name }}
+      UNIT_SCOPES: ${{ toJSON(matrix.unit.scopes) }}
+      RUNS: ${{ needs.plan.outputs.runs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: mutation-${{ matrix.unit.name }}--*
+          path: reports
+      - name: Judge the unit
+        run: |
+          set -euo pipefail
+          expected="$(echo "$RUNS" | python3 -c '
+          import json, os, sys
+          print(sum(1 for run in json.load(sys.stdin) if run["unit"] == os.environ["UNIT"]))')"
+          report_args=()
+          for directory in reports/*/; do
+            [ -d "$directory" ] && report_args+=(--report-dir "$directory")
+          done
+          found=$(( ${#report_args[@]} / 2 ))
+          echo "runs of $UNIT: $found of $expected"
+          [ "$found" -eq "$expected" ] || {
+            echo "mutation gate: FAILED — $found of the unit's $expected run(s) left a report; a" \
+                 "mutant the missing runs killed would be judged a survivor." >&2
+            exit 1
+          }
+          scope_args=()
+          for path in $(echo "$UNIT_SCOPES" | python3 -c 'import json,sys; print(*json.load(sys.stdin))'); do
+            scope_args+=(--scope "$path")
+          done
+          ./tools/mutation-gate.py "${report_args[@]}" "${scope_args[@]}" 2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - name: Report the verdict
+        if: always()
+        run: |
+          {
+            echo "### Mutation unit \`$UNIT\`"
+            echo '```'
+            grep -E '^(mutation gate|  (UNEXPLAINED|STALE|NOT-COVERED|MUTANT OUTSIDE))' \
+              "$RUNNER_TEMP/gate.log" || echo "the gate did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   verdict:
     # One result for the whole sweep. A matrix job's own result is already
-    # failure when any shard fails, but a run whose plan failed would skip every
-    # shard, and "skipped" is not "passed": this job fails on anything but
-    # every shard succeeding.
+    # failure when any run fails, but a run whose plan failed would skip every
+    # one, and "skipped" is not "passed": this job fails on anything but
+    # every run and every unit succeeding.
     name: every shard passed
-    needs: [plan, mull]
+    needs: [plan, mull, judge]
     if: always() && !inputs.discover_pin
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          echo "plan: ${{ needs.plan.result }}, shards: ${{ needs.mull.result }}"
-          [ "${{ needs.plan.result }}" = success ] && [ "${{ needs.mull.result }}" = success ]
+          echo "plan: ${{ needs.plan.result }}, runs: ${{ needs.mull.result }}, units: ${{ needs.judge.result }}"
+          [ "${{ needs.plan.result }}" = success ] && [ "${{ needs.mull.result }}" = success ] \
+            && [ "${{ needs.judge.result }}" = success ]
