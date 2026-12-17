@@ -6,6 +6,10 @@ on:
   # gate it enforces is about the tests' strength, which changes slowly.
   schedule:
     - cron: '17 3 * * 1'
+  # Trial branch only: the sweep on a push, so a change to it can be proved on
+  # the runners before it reaches main. A new push cancels the one before it.
+  push:
+    branches: [chore/mutation-sweep-trial]
   workflow_dispatch:
     inputs:
       discover_pin:
@@ -21,6 +25,10 @@ on:
       mull_deb_sha256:
         description: 'SHA-256 of that .deb (required with an override URL)'
         required: false
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   # The pinned Mull release. Reported by the bootstrap job below from GitHub's
