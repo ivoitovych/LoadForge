@@ -111,8 +111,10 @@ void skip_isolation(controller::RunReport& report) {
         "the run was ended by the temperature ceiling, and a re-run would start load the "
         "ceiling does not watch";
   } else {
-    reason += "the run was " + controller::describe_stop_signal(report) +
-              ", and a re-run would start load nobody asked for";
+    const std::string how = controller::describe_stop_signal(report);
+    reason += "the run was ";
+    reason += how;
+    reason += ", and a re-run would start load nobody asked for";
   }
   for (controller::WorkerReport& worker : report.workers) {
     for (controller::FindingReport& finding : worker.findings) {

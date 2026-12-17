@@ -1638,12 +1638,16 @@ core::Result<RunReport, ControllerError> Run::execute() {
     if (sampling_.interval_ns < options_->sample_interval_ns) {
       // The interval asked for is not the one kept: say so beside the ceiling
       // that is the reason, with the two numbers.
-      watching += "; sampling every ";
-      watching +=
+      // Named, and appended one at a time: no temporary string is alive across a
+      // call that can throw (journal section 1.13).
+      const std::string kept =
           core::to_string(core::Duration{sampling_.interval_ns / kNanosecondsPerMillisecond});
-      watching += ", not the ";
-      watching += core::to_string(
+      const std::string asked = core::to_string(
           core::Duration{options_->sample_interval_ns / kNanosecondsPerMillisecond});
+      watching += "; sampling every ";
+      watching += kept;
+      watching += ", not the ";
+      watching += asked;
       watching += " asked for";
     }
   }
