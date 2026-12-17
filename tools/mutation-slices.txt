@@ -1,0 +1,19 @@
+# The test executables whose mutation sweep is cut into slices, one job per
+# slice, and how many (tools/mutation-shard.py runs; the reasons and the
+# measurements are in docs/journal/35-mutation-gate-infra.md).
+#
+# A mutant runs the whole of an executable's tests, so a sweep costs about
+# (mutants) x (the time of the tests) / 4. An executable whose tests take a
+# minute or more under the instrumented build cannot be swept in an hour whole.
+# Each slice runs a share of the tests (GoogleTest's own sharding), every test
+# is in exactly one slice, and the gate judges the slices together.
+#
+# TARGET  SLICES
+loadforge_determinism_workloads_sort_tests 4
+loadforge_oracle_workloads_sort_tests 2
+loadforge_determinism_workloads_adaptive_mesh_tests 4
+loadforge_determinism_workloads_raytrace_tests 4
+loadforge_fault_injection_verification_oracle_raytrace_tests 4
+loadforge_property_workloads_sort_tests 2
+loadforge_unit_workloads_sort_tests 2
+loadforge_property_workloads_adaptive_mesh_tests 2

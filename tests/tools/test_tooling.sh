@@ -26,6 +26,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIX="$ROOT/tests/tools/fixtures"
 GATE="$ROOT/tools/mutation-gate.py"
 DEPS="$ROOT/tools/check-dependencies.py"
+SHARD_PATH="$ROOT/tools/mutation-shard.py"
 pass=0; fail=0
 
 expect() { # description, expected-exit, actual-exit, [needle, output]
@@ -217,7 +218,7 @@ out="$(FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./subject --runner "$run_d
        --test-arg=--gtest_filter=-RealProcess* 2>&1)"
 expect "the gate runs Mull and judges the shard it reports"    0 $? "2 mutant(s), all in scope" "$out"
 args="$(tr '\n' ' ' < "$run_dir/args")"
-expect "Mull's warm-up and baseline are bounded"               0 0 "--timeout 120000 " "$args"
+expect "Mull's warm-up and baseline are bounded"               0 0 "--timeout 600000 " "$args"
 expect "a hung mutant is killed at the 20 s floor"             0 0 "--minimum-timeout 20000 " "$args"
 expect "a mutant's output is not captured"                     0 0 "--no-mutant-output " "$args"
 expect "the test filter follows the program, after '--'"       0 0 \
@@ -253,7 +254,72 @@ expect "a unit in which no executable holds a mutant FAILS"    1 $? "nothing was
 out="$(FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./none --runner "$run_dir/by-binary-runner" \
        --allowlist "$FIX/allow-empty.txt" --root "$run_dir" --scope src/core 2>&1)"
 expect "and so does a single executable that holds none"       1 $? "nothing was swept" "$out"
+# One run of a unit as one job (--collect): Mull on one executable, the report kept
+# and checked, survivors left to the judge, which sees every run of the unit.
+col="$run_dir/collected"
+out="$(FAKE_REPORTS="$FIX/mull/two-survivors" python3 "$GATE" ./subject --collect "$col/a" \
+       --runner "$run_dir/by-binary-runner" --root "$ROOT" --scope src/core 2>&1)"
+expect "a run keeps its report and does not judge the survivors" 0 $? "collected 3 mutant(s)" "$out"
+expect "and says how many survived it"                         0 0 "2 survived it" "$out"
+out="$(FAKE_REPORTS="$FIX/mull/two-modules" python3 "$GATE" ./subject --collect "$col/b" \
+       --runner "$run_dir/by-binary-runner" --root "$ROOT" --scope src/core 2>&1)"
+expect "a run that mutated outside its scope FAILS"            1 $? "outside this shard" "$out"
+out="$(FAKE_REPORTS="$FIX/mull/malformed" python3 "$GATE" ./subject --collect "$col/c" \
+       --runner "$run_dir/by-binary-runner" --root "$ROOT" 2>&1)"
+expect "a report that cannot be read FAILS the run"            1 $? "no Mull summary line" "$out"
+out="$(python3 "$GATE" ./none --collect "$col/none" --runner "$run_dir/by-binary-runner" \
+       --root "$ROOT" --scope src/core 2>&1)"
+expect "a run that held no mutant leaves a marker"             0 $? "holds no mutant" "$out"
+expect "and the marker is a file the judge finds"              0 "$([ -f "$col/none/no-mutants" ]; echo $?)" "" ""
+FAKE_REPORTS="$FIX/mull/two-survivors" python3 "$GATE" ./subject --collect "$col/d" \
+  --runner "$run_dir/by-binary-runner" --root "$ROOT" --scope src/core > /dev/null 2>&1
+out="$(python3 "$GATE" --report-dir "$col/a" --report-dir "$col/none" --allowlist "$FIX/allow-empty.txt" \
+       --root "$ROOT" --scope src/core 2>&1)"
+expect "the judge skips a run that held no mutant"             1 $? "2 unexplained" "$out"
+out="$(python3 "$GATE" --report-dir "$col/none" --allowlist "$FIX/allow-empty.txt" \
+       --root "$ROOT" --scope src/core 2>&1)"
+expect "and refuses a unit in which every run held none"       1 $? "nothing was swept" "$out"
+out="$(python3 "$GATE" ./subject ./other --collect "$col/e" --root "$ROOT" 2>&1)"
+expect "--collect takes one binary"                            2 $? "exactly one test binary" "$out"
 rm -rf "$run_dir"
+
+echo "mutation-shard.py runs"
+rn="$(mktemp -d)"; mkdir "$rn/tools"
+units='[{"name":"u1","scopes":["src/a"],"excludes":[],"targets":["t_one","t_two"]},
+        {"name":"u2","scopes":["src/b"],"excludes":["src/b/c"],"targets":["t_two"]}]'
+printf '# a comment\nt_two 3  # three slices\n' > "$rn/tools/mutation-slices.txt"
+out="$(python3 "$SHARD_PATH" --root "$rn" runs <<< "$units" 2>&1)"
+expect "a target is one run, and a sliced one is one run a slice" 0 $? '"id":"u1--t_two-3of3"' "$out"
+expect "an unsliced target keeps its plain id"                 0 0 '"id":"u1--t_one"' "$out"
+expect "a sliced target is sliced in every unit that runs it"  0 0 '"id":"u2--t_two-2of3"' "$out"
+expect "a run says its slice and how many there are"           0 0 '"slice":2,"slices":3' "$out"
+expect "and 1 run + 3 + 3 make seven"                          0 "$([ "$(grep -o '"id"' <<< "$out" | wc -l)" = 7 ]; echo $?)" "" ""
+printf 't_gone 2\n' > "$rn/tools/mutation-slices.txt"
+out="$(python3 "$SHARD_PATH" --root "$rn" runs <<< "$units" 2>&1)"
+expect "a slice count for no target of the plan FAILS"         1 $? "which no unit of the plan runs" "$out"
+printf 't_one 1\n' > "$rn/tools/mutation-slices.txt"
+out="$(python3 "$SHARD_PATH" --root "$rn" runs <<< "$units" 2>&1)"
+expect "a slice count of one is refused as meaningless"        1 $? "at least 2" "$out"
+printf 't_one 2\nt_one 3\n' > "$rn/tools/mutation-slices.txt"
+out="$(python3 "$SHARD_PATH" --root "$rn" runs <<< "$units" 2>&1)"
+expect "a target listed twice is refused"                      1 $? "listed twice" "$out"
+rm -rf "$rn"
+# The real file: well-formed, and every target in it is a test suite the tree defines
+# (the plan checks that each is one a unit runs, which needs the whole plan).
+out="$(python3 - "$ROOT" <<'EOF2' 2>&1
+import importlib.util, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("shard", root / "tools/mutation-shard.py")
+shard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(shard)
+listed = shard.load_slices(root)
+defined = {m["name"] for c in (root / "tests").rglob("CMakeLists.txt")
+           for m in shard.SUITE_RE.finditer(c.read_text(encoding="utf-8"))}
+print("slices:", len(listed), "unknown:", sorted(set(listed) - defined))
+EOF2
+)"
+expect "every target of the real slices file is a suite of the tree" 0 $? "unknown: \[\]" "$out"
 
 echo "mutation-shard.py"
 SHARD="$ROOT/tools/mutation-shard.py"

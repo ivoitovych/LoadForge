@@ -110,10 +110,17 @@ KEY_RE = re.compile(r"^(?P<path>\S.*):(?P<line>\d+):(?P<col>\d+):(?P<mutator>[A-
 # The floor is the dangerous one, in the direction that matters here: a timeout
 # counts as a kill, so a timeout short enough to cut off a healthy run would
 # turn survivors into kills and the gate would pass a mutant nobody detected.
-# So the floor is set far above any healthy run -- the suite every mutant runs
-# takes under half a second (docs/JOURNAL.md §1.26) -- and a timeout means a
-# hang, not a slow machine.
-RUN_TIMEOUT_MS = 120_000
+# So the floor is set far above any healthy run of the tests of the modules that
+# have no process-creating tests of their own (under half a second,
+# docs/JOURNAL.md §1.26), and a timeout means a hang, not a slow machine.
+#
+# The test programs of the workloads and the oracles are another size. Their
+# unmutated run took up to two minutes and more on GitHub's runners (the first
+# scheduled run, docs/journal/35-mutation-gate-infra.md), which the 120 s bound
+# on the warm-up and the baseline cut off: the run failed before it mutated
+# anything. The bound is now ten minutes. It costs nothing when the run is
+# healthy, and a baseline that hangs costs ten minutes where it cost two.
+RUN_TIMEOUT_MS = 600_000
 MUTANT_TIMEOUT_MS = 20_000
 
 
@@ -525,7 +532,17 @@ def merge_runs(runs: list[dict]) -> dict:
 # paths, and then writes no report at all (mull-runner 0.34.2 returns before
 # the reporters run).
 REPORT_NAMES = ("mutation.txt", "mutation.sarif")
+# Written in place of a report by --collect for an executable that held no mutant.
+NO_MUTANTS_MARKER = "no-mutants"
 NO_MUTANTS_RE = re.compile(r"^(?:\[info\] )?No mutants found\b", re.M)
+
+
+def nothing_swept(count: int) -> "GateFailure":
+    return GateFailure(
+        f"none of the {count} executable run(s) held a mutant, so nothing was swept: the "
+        "paths given to Mull match no code any of them links, and a gate that judged an "
+        "empty run would be a green tick with nothing behind it."
+    )
 
 
 def run_mull(
@@ -617,6 +634,40 @@ def _read_reports(report_dir: pathlib.Path) -> tuple[str, str]:
     )
 
 
+def collect(
+    binary: str,
+    runner: str,
+    directory: pathlib.Path,
+    scopes: list[str],
+    test_args: list[str],
+    root: pathlib.Path,
+) -> int:
+    """One run of the unit, as one CI job: Mull on one executable, its reports kept.
+
+    The reports are parsed, reconciled and cross-checked here, so that a run Mull
+    garbled fails in its own job, and held to the scope, so that Mull mutating
+    what was not asked for does too. What the survivors are made of is not judged:
+    a mutant this executable's tests miss may be killed by another's.
+    """
+    try:
+        report = run_mull(binary, runner, directory, test_args)
+        if report is None:
+            (directory / NO_MUTANTS_MARKER).write_text(
+                f"{binary} holds no mutant of this run's paths\n", encoding="utf-8"
+            )
+            return 0
+        one = parse_ide_report(report[0], root)
+        reconcile_ide(one)
+        cross_check(one, parse_sarif(report[1], root))
+        count = check_scope(one, scopes) if scopes else sum(len(r) for r in one["records"].values())
+        survived = len({record["key"] for record in one["records"]["Survived"]})
+        print(f"mutation gate: collected {count} mutant(s) from {binary}, {survived} survived it")
+    except GateFailure as failure:
+        print(f"mutation gate: FAILED — {failure}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -633,6 +684,14 @@ def main() -> int:
         default=[],
         help="read mutation.txt and mutation.sarif from here instead of running Mull "
         "(repeatable: one directory per test executable, merged as for several binaries)",
+    )
+    parser.add_argument(
+        "--collect",
+        type=pathlib.Path,
+        metavar="DIR",
+        help="run Mull on the one test binary and keep its reports in DIR, checked to be "
+        "well-formed and in scope but not judged: a survivor is the judge's business, and "
+        "the judge sees every executable of the unit at once (--report-dir, repeatable)",
     )
     parser.add_argument("--allowlist", type=pathlib.Path, help="reviewed-survivor file")
     parser.add_argument(
@@ -665,8 +724,18 @@ def main() -> int:
     try:
         scopes = [parse_scope(raw) for raw in args.scope]
         runs = []
+        if args.collect:
+            if len(args.binary) != 1 or args.report_dir:
+                parser.error("--collect takes exactly one test binary, and no --report-dir")
+            return collect(args.binary[0], args.runner, args.collect, scopes, args.test_arg, root)
         if args.report_dir:
-            report_texts = [_read_reports(directory) for directory in args.report_dir]
+            report_texts = [
+                _read_reports(directory)
+                for directory in args.report_dir
+                if not (directory / NO_MUTANTS_MARKER).exists()
+            ]
+            if not report_texts:
+                raise nothing_swept(len(args.report_dir))
         elif args.binary:
             report_texts = []
             for index, binary in enumerate(args.binary):
@@ -679,12 +748,7 @@ def main() -> int:
                 if report is not None:
                     report_texts.append(report)
             if not report_texts:
-                raise GateFailure(
-                    f"none of the {len(args.binary)} executable(s) held a mutant, so nothing "
-                    "was swept: the paths given to Mull match no code any of them links, "
-                    "and a gate that judged an empty run would be a green tick with nothing "
-                    "behind it."
-                )
+                raise nothing_swept(len(args.binary))
         else:
             parser.error("give a test binary to mutate, or --report-dir to judge existing reports")
         for ide_text, sarif_text in report_texts:
