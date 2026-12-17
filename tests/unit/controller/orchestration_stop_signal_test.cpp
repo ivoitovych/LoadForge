@@ -200,33 +200,44 @@ TEST(OrchestrationStopSignalTest,
 
 // --- the closing round of the stop is part of the stop (review of #114, finding 5) ----------
 
-TEST(OrchestrationStopSignalTest,
-     ACrossingInTheRoundTheSignalClosesIsTheRunsEvenIfTheLastWorkerLeaves) {
+/// A run whose first round reads 60 C and whose second, the one the signal closes the load
+/// with, reads 95 C, against a ceiling of 85 C; the signal comes with the first tick.
+struct CrossingInTheClosingRound {
   Interrupted run;
   mocks::MockTimeline timeline;
-  telemetry::MetricStatus status;
-  status.metric = telemetry::Metric{"thermal.package",
-                                    telemetry::Unit::kCelsius,
-                                    telemetry::Kind::kGauge,
-                                    telemetry::Scope::kPackage,
-                                    0,
-                                    std::nullopt,
-                                    "hwmon:mock"};
-  std::vector<std::vector<telemetry::Reading>> rounds{{telemetry::Gauge{60.0}},
-                                                      {telemetry::Gauge{95.0}}};
-  std::vector<std::unique_ptr<telemetry::Source>> sources;
-  sources.push_back(std::make_unique<mocks::MockSource>(
-      "thermal", std::vector<telemetry::MetricStatus>{status}, std::move(rounds)));
-  mocks::MockSampler sampler(std::move(sources), timeline);
-  ASSERT_TRUE(sampler.probe().has_value());
-  run.options.sampler = &sampler;
-  run.options.timeline = &timeline;
-  run.options.view = &timeline;
-  run.options.sample_interval_ns = 10'000 * kMs;  // no round of its own before the signal's
-  run.options.temperature_cadence_ns = 10'000 * kMs;
-  run.config.limits.max_temperature_c = 85;
-  // The signal comes with the first tick, and the workers are gone in that same tick.
-  run.signal_after_spawn(SIGINT);
+  std::unique_ptr<mocks::MockSampler> sampler;
+
+  CrossingInTheClosingRound() {
+    telemetry::MetricStatus status;
+    status.metric = telemetry::Metric{"thermal.package",
+                                      telemetry::Unit::kCelsius,
+                                      telemetry::Kind::kGauge,
+                                      telemetry::Scope::kPackage,
+                                      0,
+                                      std::nullopt,
+                                      "hwmon:mock"};
+    std::vector<std::vector<telemetry::Reading>> rounds{{telemetry::Gauge{60.0}},
+                                                        {telemetry::Gauge{95.0}}};
+    std::vector<std::unique_ptr<telemetry::Source>> sources;
+    sources.push_back(std::make_unique<mocks::MockSource>(
+        "thermal", std::vector<telemetry::MetricStatus>{status}, std::move(rounds)));
+    sampler = std::make_unique<mocks::MockSampler>(std::move(sources), timeline);
+    EXPECT_TRUE(sampler->probe().has_value());
+    run.options.sampler = sampler.get();
+    run.options.timeline = &timeline;
+    run.options.view = &timeline;
+    run.options.sample_interval_ns = 10'000 * kMs;  // no round of its own before the signal's
+    run.options.temperature_cadence_ns = 10'000 * kMs;
+    run.config.limits.max_temperature_c = 85;
+    // The signal comes with the first tick, and the workers are gone in that same tick.
+    run.signal_after_spawn(SIGINT);
+  }
+};
+
+TEST(OrchestrationStopSignalTest,
+     ACrossingInTheRoundTheSignalClosesIsTheRunsEvenIfTheLastWorkerLeaves) {
+  CrossingInTheClosingRound crossing;
+  Interrupted& run = crossing.run;
 
   auto result = run.go();
 
@@ -237,6 +248,19 @@ TEST(OrchestrationStopSignalTest,
   EXPECT_EQ(result.value().temperature_stop->celsius, 95.0);
   EXPECT_EQ(run.reporter.count("stop requested"), 2U) << "one for each cause, one request";
   EXPECT_EQ(result.value().workers[0].commands.sent, 1U) << "asked once";
+}
+
+TEST(OrchestrationStopSignalTest,
+     ACrossingInTheClosingRoundWhoseStopCannotBeWrittenIsTheKernelsError) {
+  CrossingInTheClosingRound crossing;
+  crossing.run.syscalls.always_fail_write(EIO);
+
+  auto result = crossing.run.go();
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().stage, "control pipe");
+  crossing.run.stop.release();
+  EXPECT_TRUE(crossing.run.syscalls.all_descriptors_closed());
 }
 
 TEST(OrchestrationStopSignalTest, SigtermStopsTheRunToo) {

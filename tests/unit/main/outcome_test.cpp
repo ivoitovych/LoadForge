@@ -553,6 +553,17 @@ TEST(EndedBy, TheVerdictAndTheExitCodeAreWhatTheyWereWhateverEndedTheRun) {
   EXPECT_EQ(exit_code_for(report, a_config()), 130);
 }
 
+TEST(EndedBy, TheTimesOfTheDeadlineAndTheSignalAreWhatMakeTwoReportsDiffer) {
+  controller::RunReport first;
+  controller::RunReport second;
+  EXPECT_EQ(first, second);
+  second.stop_signal_at_ns = 1;
+  EXPECT_NE(first, second);
+  second.stop_signal_at_ns.reset();
+  second.deadline_at_ns = 1;
+  EXPECT_NE(first, second);
+}
+
 TEST(EndedBy, OnlyAStopThatCutTheRunShortIsEndedEarly) {
   controller::RunReport report;
   EXPECT_FALSE(ended_early(report)) << "workers that all left are no stop to explain";

@@ -82,39 +82,39 @@ results::EndedBy ended_by_of(const controller::RunReport& report) {
   results::EndedBy ended;
   ended.code = first_cause(report);
   ended.forced = report.stop_forced;
-  const bool ceiling = ended.code == results::EndCode::kTemperatureCeiling ||
-                       ended.code == results::EndCode::kTemperatureUnwatched;
-  if (ceiling) {
-    const controller::TemperatureStop stop =
-        report.temperature_stop.value_or(controller::TemperatureStop{});
-    ended.at_ns = stop.at_ns;
-    ended.ceiling_c = stop.ceiling_c;
+  // What followed the first cause is told in the words and in nothing else.
+  std::string later;
+  if (report.temperature_stop.has_value()) {
+    const controller::TemperatureStop& stop = *report.temperature_stop;
     if (ended.code == results::EndCode::kTemperatureCeiling) {
       ended.sensor = stop.sensor;
       ended.celsius = stop.celsius;
-    } else {
+    } else if (ended.code == results::EndCode::kTemperatureUnwatched) {
       ended.blind_ns = stop.blind_ns;
+    } else {
+      later += "; then also ";
+      later += ceiling_words(stop);
     }
-    ended.words = ceiling_words(stop);
-  } else if (ended.code == results::EndCode::kSignal) {
-    ended.signal = static_cast<std::uint32_t>(*report.stop_signal);
+    if (ended.code == results::EndCode::kTemperatureCeiling ||
+        ended.code == results::EndCode::kTemperatureUnwatched) {
+      ended.at_ns = stop.at_ns;
+      ended.ceiling_c = stop.ceiling_c;
+      ended.words = ceiling_words(stop);
+    }
+  }
+  if (ended.code == results::EndCode::kSignal) {
+    ended.signal = static_cast<std::uint32_t>(report.stop_signal.value_or(0));
     ended.at_ns = report.stop_signal_at_ns.value_or(report.elapsed_ns);
     ended.words = signal_words(report);
-  } else if (ended.code == results::EndCode::kWorkersGone) {
+  } else if (report.stop_signal.has_value()) {
+    later += "; then also ";
+    later += signal_words(report);
+  }
+  if (ended.code == results::EndCode::kWorkersGone) {
     ended.at_ns = report.elapsed_ns;
     ended.words = "every worker had left, " + seconds_into_the_run(report.elapsed_ns);
   }
-  // What followed the first cause is told in the words and in nothing else.
-  if (ended.code != results::EndCode::kTemperatureCeiling &&
-      ended.code != results::EndCode::kTemperatureUnwatched &&
-      report.temperature_stop.has_value()) {
-    ended.words += "; then also ";
-    ended.words += ceiling_words(*report.temperature_stop);
-  }
-  if (ended.code != results::EndCode::kSignal && report.stop_signal.has_value()) {
-    ended.words += "; then also ";
-    ended.words += signal_words(report);
-  }
+  ended.words += later;
   return ended;
 }
 
