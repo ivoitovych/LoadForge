@@ -93,6 +93,26 @@ TEST(CompressionOracle, AUnitOnBothEndOfBlockMarginsIsAgreedWith) {
   }
 }
 
+TEST(CompressionOracle, ABlockLengthAtTheBoundIsNotTooLongAndOneMoreIs) {
+  // The bound is compress_bound(65536) = 65809 bytes of block: a length of
+  // exactly that is allowed (and then fails at whatever the block really is),
+  // and one byte more is refused at the length field.
+  const CompressionOracle oracle;
+  const lz4::Bytes input = lz4::periodic_input();
+  const auto refusal = [&](std::uint32_t length) {
+    contracts::OracleCase unit = lz4::unit_case(0, input, lz4::periodic_unit_block());
+    lz4::put_le32(unit.output, 4, length);
+    const Verdict verdict = oracle.check(UnitEvidence{unit.index, unit.input, unit.output});
+    return std::get<ExactMismatch>(verdict).check;
+  };
+  const auto bound = static_cast<std::uint32_t>(spec::compress_bound(spec::kInputBytes));
+  EXPECT_EQ(bound, 65809U);
+  EXPECT_EQ(refusal(bound + 1),
+            "compressed output malformed at byte 4: the block length exceeds "
+            "compress_bound(65536) = 65809");
+  EXPECT_EQ(refusal(bound).find("the block length exceeds"), std::string::npos) << refusal(bound);
+}
+
 TEST(CompressionOracle, IsCreatedForTheCompressionPlan) {
   for (const std::uint32_t configured : {0U, 1U}) {
     workloads::WorkloadConfig config;

@@ -38,7 +38,7 @@ std::optional<NotChecked> input_problem(std::span<const std::byte> input, double
   for (std::size_t row = 0; row < spec::kRows; ++row) {
     const RowColumns expected = row_columns(row);
     const std::size_t next = load_u32(row_ptr, row + 1);
-    if (next < start || next - start != expected.count) {
+    if (next - start != expected.count) {  // next < start wraps to a huge difference
       return not_checked("sparse structure", "row_ptr does not give the fixed row lengths");
     }
     const std::span<const std::uint32_t> wanted(expected.columns.data(), expected.count);
@@ -60,7 +60,7 @@ std::optional<NotChecked> input_problem(std::span<const std::byte> input, double
   }
 
   double squares = 0.0;
-  for (std::size_t row = 0; row < spec::kRows; ++row) {
+  for (const std::size_t row : std::views::iota(std::size_t{0}, spec::kRows)) {
     const double value = load_double(rhs, row);
     if (!(std::fabs(value) <= 1.0)) {
       return not_checked("sparse tolerance",
@@ -112,10 +112,9 @@ RowColumns row_columns(std::size_t row) noexcept {
 }
 
 double clamp_tolerance(double tolerance) noexcept {
-  if (!(tolerance <= std::numeric_limits<double>::max())) {
-    return std::numeric_limits<double>::max();
-  }
-  return std::max(tolerance, spec::kMinTolerance);
+  constexpr double kLargest = std::numeric_limits<double>::max();
+  // A NaN tolerance is the largest one, as an infinite one is.
+  return std::isnan(tolerance) ? kLargest : std::clamp(tolerance, spec::kMinTolerance, kLargest);
 }
 
 double row_tolerance(std::size_t entries, double abs_sum) noexcept {
@@ -167,7 +166,7 @@ Verdict SparseOracle::check(const UnitEvidence& evidence) const {
 
     const double difference = std::fabs(load_double(residual_out, row) - residual);
     const double limit = row_tolerance(entries, abs_sum);
-    if (!(difference <= limit)) {
+    if (exceeds_tolerance(difference, limit)) {
       return BoundedMismatch{"residual-row", difference, limit, std::nullopt, row, row + 1};
     }
     squares += residual * residual;
@@ -175,7 +174,7 @@ Verdict SparseOracle::check(const UnitEvidence& evidence) const {
 
   const double norm = std::sqrt(squares);
   const double norm_limit = residual_norm_tolerance(b_norm);
-  if (!(norm <= norm_limit)) {
+  if (exceeds_tolerance(norm, norm_limit)) {
     return BoundedMismatch{"residual-norm", norm,         norm_limit,
                            std::nullopt,    std::nullopt, spec::kRows + 1};
   }

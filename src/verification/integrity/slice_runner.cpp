@@ -24,6 +24,7 @@
 // reports a VerificationNotPerformed -- the run's failure, never the
 // machine's -- and every later run_slice() answers kFinished.
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -54,9 +55,7 @@ using integrity::Layout;
 /// Text fields are at most kMaxTextBytes (record.hpp); a longer one would
 /// make the record invalid and undecodable, so it is cut, not dropped.
 std::string bounded(std::string text) {
-  if (text.size() > kMaxTextBytes) {
-    text.resize(kMaxTextBytes);
-  }
+  text.resize(std::min(text.size(), std::size_t{kMaxTextBytes}));
   return text;
 }
 

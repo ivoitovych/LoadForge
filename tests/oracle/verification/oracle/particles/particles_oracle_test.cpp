@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -139,6 +140,39 @@ void expect_boundary(const Rig& rig, std::size_t which, std::size_t component,
   ASSERT_TRUE(std::holds_alternative<Agreement>(held))
       << "particle " << particle << " component " << component;
   EXPECT_EQ(std::get<Agreement>(held).blocks_compared, spec::kEntriesChecked);
+}
+
+TEST(ParticlesOracleTolerance, AnEntryOffByExactlyTheToleranceIsHeld) {
+  // A particle with no neighbour in range has force exactly 0 and the floor as
+  // its tolerance, so an output entry of exactly the floor is a residual of
+  // exactly the tolerance: not more than it, and so within it.
+  const auto oracle = make_oracle();
+  const Rig rig(0);
+  std::vector<double> forces(3 * spec::kParticles, 0.0);
+  for (const std::uint32_t particle : rig.sampled) {
+    ASSERT_EQ(direct_force(rig.positions, particle).candidates, 0U);
+  }
+  forces[3 * std::size_t{rig.sampled[5]} + 1] = spec::kMinTolerance;
+  const Verdict verdict = check_unit(*oracle, rig.unit_with(forces));
+  ASSERT_TRUE(std::holds_alternative<Agreement>(verdict));
+  EXPECT_EQ(std::get<Agreement>(verdict).blocks_compared, spec::kEntriesChecked);
+}
+
+TEST(ParticlesOracleInput, TheOracleReadsTheEvidenceAndNothingBeyondIt) {
+  // The unit's input is a view of a longer buffer whose next double is outside
+  // the box: reading one coordinate more than the specification's 3 n would
+  // meet it and refuse the unit as an input the tolerance cannot be derived
+  // for.
+  const auto oracle = make_oracle();
+  const Rig rig(0);
+  std::vector<std::byte> input = evidence::bytes_of(rig.positions);
+  const std::vector<std::byte> beyond = evidence::bytes_of(std::vector<double>{-1.0});
+  input.insert(input.end(), beyond.begin(), beyond.end());
+  const std::vector<std::byte> output =
+      evidence::bytes_of(std::vector<double>(3 * spec::kParticles, 0.0));
+  const Verdict verdict = oracle->check(
+      UnitEvidence{rig.index, std::span<const std::byte>(input).first(spec::kInputBytes), output});
+  EXPECT_TRUE(std::holds_alternative<Agreement>(verdict));
 }
 
 TEST(ParticlesOracleTolerance, OneCandidateBreachedJustAboveItsToleranceAndHeldJustBelow) {

@@ -394,6 +394,20 @@ TEST(RecordCodecRules, EachRuleIsNamedInWords) {
   EXPECT_EQ(rule(unrun), "why of 1025 bytes, more than the 1024 a record carries");
 }
 
+TEST(RecordCodecRules, ATextOfExactlyTheLimitIsNotTooLong) {
+  using contracts::record_samples::not_performed;
+  // The limit is "more than 1024", so 1024 is carried: each field, alone and
+  // all at once, at the edge from the allowed side.
+  VerificationNotPerformed unrun = not_performed();
+  unrun.what = std::string(kMaxTextBytes, 'q');
+  EXPECT_EQ(broken_rule(ErrorRecord{unrun}), std::nullopt);
+  unrun = not_performed();
+  unrun.why = std::string(kMaxTextBytes, 'q');
+  EXPECT_EQ(broken_rule(ErrorRecord{unrun}), std::nullopt);
+  unrun.what = std::string(kMaxTextBytes, 'q');
+  EXPECT_EQ(broken_rule(ErrorRecord{unrun}), std::nullopt);
+}
+
 // External review 2026-10-20 12:51 UTC, W1-01: a numerical FAILURE has a NaN
 // residual or one past its tolerance. The decoder is the trust boundary, so
 // each way to describe a passing check is refused by is_valid(), broken_rule()

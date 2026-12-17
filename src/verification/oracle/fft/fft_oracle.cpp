@@ -41,7 +41,7 @@ constexpr std::uint64_t mix(std::uint64_t value) noexcept {
 double larger_magnitude(double a, double b) noexcept {
   const double ra = std::fabs(a);
   const double rb = std::fabs(b);
-  return (ra >= rb || std::isnan(ra)) ? ra : rb;
+  return std::isnan(ra) ? ra : std::max(rb, ra);
 }
 
 NotChecked not_checked(std::string what, std::string why) {
@@ -133,7 +133,7 @@ Verdict FftOracle::check(const UnitEvidence& evidence) const {
     const double re = load_double(evidence.output, 2 * static_cast<std::size_t>(k));
     const double im = load_double(evidence.output, 2 * static_cast<std::size_t>(k) + 1);
     const double residual = larger_magnitude(re - expected.re, im - expected.im);
-    if (!(residual <= bin_limit)) {
+    if (exceeds_tolerance(residual, bin_limit)) {
       return BoundedMismatch{"dft-bin", residual, bin_limit, std::nullopt, k, compared};
     }
   }
@@ -146,7 +146,7 @@ Verdict FftOracle::check(const UnitEvidence& evidence) const {
   }
   const double residual = std::fabs(std::sqrt(output_squares) - kRootPoints * norm);
   const double parseval_limit = parseval_tolerance(radix_, norm);
-  if (!(residual <= parseval_limit)) {
+  if (exceeds_tolerance(residual, parseval_limit)) {
     return BoundedMismatch{"parseval",   residual,     parseval_limit,
                            std::nullopt, std::nullopt, compared};
   }

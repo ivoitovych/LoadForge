@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -188,6 +189,25 @@ TEST(ResidualTolerance, IsNeverBelowTheBoundAndBarelyAboveIt) {
   }
   // The slack actually spent, in units of u, printed for the journal.
   std::cout << "tolerance / B - 1, at most: " << static_cast<double>(worst / kU) << " u\n";
+}
+
+TEST(ResidualTolerance, TheMultiplierIsRoundedUpByEightSteps) {
+  // The derivation's K is G = 2 g / (1 - g) rounded up by eight steps of one
+  // unit in the last place (residual.hpp, (3)): nothing less, because four
+  // roundings of at most two units each are what the eight cover, and nothing
+  // more, because the tolerance is to be barely above the bound. With no
+  // products and a magnitude of one, T^ is K plus 2^-1074, which is K at
+  // this depth, so the eight steps are read off the result.
+  const std::size_t depth = 256;
+  const double g = gamma(depth);
+  const double big_g = 2.0 * g / (1.0 - g);
+  std::array<double, 10> steps{big_g};
+  for (std::size_t step = 1; step < steps.size(); ++step) {
+    steps.at(step) = up(steps.at(step - 1));
+  }
+  EXPECT_EQ(derived({depth, 0}, 1.0), steps.at(8));
+  EXPECT_GT(steps.at(8), steps.at(7));
+  EXPECT_LT(steps.at(8), steps.at(9));
 }
 
 TEST(ResidualTolerance, CoversAnEvaluationThatUnderflowed) {
