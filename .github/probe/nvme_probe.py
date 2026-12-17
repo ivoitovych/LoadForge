@@ -40,10 +40,8 @@ for hwmon in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
     temp = hwmon + "/temp1_input"
     if not os.path.exists(temp):
         continue
-    ms, _ = timed_read(temp)
-    if ms < 5:
-        print("== %s fast (%.3f ms), skipped" % (hwmon, ms))
-        continue
+    print("== %s: ten reads back to back (ms)" % hwmon)
+    print("  " + " ".join("%.3f" % timed_read(temp)[0] for _ in range(10)))
     print("== %s: duration of a read after a pause since the last read ended" % hwmon)
     for gap_ms in (0, 100, 250, 400, 450, 490, 510, 600, 1000, 2000, 0, 0, 250, 250):
         time.sleep(gap_ms / 1000)
