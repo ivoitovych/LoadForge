@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 
 namespace loadforge::verification {
@@ -46,21 +47,22 @@ std::uint64_t crc64_update(std::uint64_t crc, std::span<const std::byte> bytes) 
   // Kept inverted between calls, so the empty input has CRC 0 and a
   // continuation is the same arithmetic as a fresh start.
   std::uint64_t running = ~crc;
-  std::size_t at = 0;
-  for (; at + kSlices <= bytes.size(); at += kSlices) {
+  const std::size_t blocks = bytes.size() / kSlices;
+  for (const std::size_t block : std::views::iota(std::size_t{0}, blocks)) {
+    const std::span<const std::byte> eight = bytes.subspan(block * kSlices, kSlices);
     std::uint64_t word = 0;
-    for (std::size_t byte = 0; byte < kSlices; ++byte) {
-      word |= std::to_integer<std::uint64_t>(bytes[at + byte]) << (8U * byte);
+    for (const std::size_t byte : std::views::iota(std::size_t{0}, kSlices)) {
+      word |= std::to_integer<std::uint64_t>(eight[byte]) << (8U * byte);
     }
     running ^= word;
     std::uint64_t folded = 0;
-    for (std::size_t byte = 0; byte < kSlices; ++byte) {
+    for (const std::size_t byte : std::views::iota(std::size_t{0}, kSlices)) {
       folded ^= kTables.at(kSlices - 1 - byte).at((running >> (8U * byte)) & 0xFFU);
     }
     running = folded;
   }
-  for (; at < bytes.size(); ++at) {
-    const auto index = (running ^ std::to_integer<std::uint64_t>(bytes[at])) & 0xFFU;
+  for (const std::byte tail : bytes.subspan(blocks * kSlices)) {
+    const auto index = (running ^ std::to_integer<std::uint64_t>(tail)) & 0xFFU;
     running = kTables[0].at(index) ^ (running >> 8U);
   }
   return ~running;

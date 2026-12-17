@@ -5,6 +5,7 @@
 #include <bit>
 #include <new>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,14 +24,14 @@ NotChecked not_checked(std::string what, std::string why) {
 
 void store_u32(std::span<std::byte, sizeof(std::uint32_t)> destination,
                std::uint32_t word) noexcept {
-  for (std::size_t byte = 0; byte < destination.size(); ++byte) {
+  for (const std::size_t byte : std::views::iota(std::size_t{0}, destination.size())) {
     destination[byte] = static_cast<std::byte>((word >> (8U * byte)) & 0xFFU);
   }
 }
 
 void store_double(std::span<std::byte, sizeof(double)> destination, double value) noexcept {
   const auto bits = std::bit_cast<std::uint64_t>(value);
-  for (std::size_t byte = 0; byte < destination.size(); ++byte) {
+  for (const std::size_t byte : std::views::iota(std::size_t{0}, destination.size())) {
     destination[byte] = static_cast<std::byte>((bits >> (8U * byte)) & 0xFFU);
   }
 }
@@ -83,7 +84,7 @@ std::span<const double> page_rank(std::span<const std::uint32_t> heads, std::siz
       const double term = previous[spec::tail_of(edge)] * spec::kEdgeShare;
       sums[std::size_t{heads[edge]} * accumulators + slot[edge]] += term;
     }
-    for (std::size_t vertex = 0; vertex < spec::kVertices; ++vertex) {
+    for (const std::size_t vertex : std::views::iota(std::size_t{0}, spec::kVertices)) {
       double total = sums[vertex * accumulators];
       for (std::size_t part = 1; part < accumulators; ++part) {
         total += sums[vertex * accumulators + part];
@@ -152,7 +153,7 @@ std::unique_ptr<Scratch> allocate_scratch() noexcept {
 void compute_expected_output(std::span<const std::byte> input, std::uint32_t accumulators,
                              Scratch& scratch) noexcept {
   const std::span<std::uint32_t> heads(scratch.head);
-  for (std::size_t edge = 0; edge < spec::kEdges; ++edge) {
+  for (const std::size_t edge : std::views::iota(std::size_t{0}, spec::kEdges)) {
     heads[edge] = spec::effective_vertex(load_u32(input, edge));
   }
   const std::uint32_t source = spec::effective_vertex(load_u32(input, spec::kEdges));

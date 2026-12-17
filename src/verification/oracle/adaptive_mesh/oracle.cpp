@@ -200,7 +200,7 @@ Verdict AdaptiveMeshOracle::check(const UnitEvidence& evidence) const {
     const double tolerance = spec::cell_tolerance(leaves[c], reference);
     const auto stored = std::bit_cast<double>(load_le64(output, spec::integral_offset(c)));
     const double residual = std::fabs(stored - reference);
-    if (!(residual <= tolerance)) {
+    if (exceeds_tolerance(residual, tolerance)) {
       return BoundedMismatch{
           numbered(spec::kCheckIntegral, c), residual, tolerance, std::nullopt, c, compared};
     }
