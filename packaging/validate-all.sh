@@ -136,8 +136,16 @@ if [ -n "$artifact" ]; then
   fi
 elif [ -n "$binary" ]; then
   [ -x "$binary" ] || die "$binary is not an executable"
-  flavour=deb
-  [ "$binary" = /usr/bin/loadforge ] || flavour=static
+  # Recorded, not checked: the installed package, else what the file says it is.
+  if [ "$binary" = /usr/bin/loadforge ]; then
+    flavour=deb
+  elif ! command -v readelf > /dev/null 2>&1; then
+    flavour=build
+  elif grep -q INTERP <<< "$(readelf -l "$binary" 2> /dev/null)"; then
+    flavour=dynamic
+  else
+    flavour=static
+  fi
 else
   [ -d "$build_dir" ] || die "$build_dir is not a directory"
   binary="$(find "$build_dir" -maxdepth 3 -name loadforge -type f -perm -u+x 2> /dev/null | head -1)"
@@ -176,6 +184,7 @@ stamp="$(date -u +%Y-%m-%d-%H%M-UTC)"
 mkdir -p "$out" || die "cannot create $out"
 out="$(cd "$out" && pwd)"
 results="$out/validation-$label-$stamp"
+[ ! -e "$results" ] || die "$results exists already (a second run in the same minute): wait a minute, or give another --out"
 mkdir -p "$results" || die "cannot create $results"
 
 if [ -n "$artifact" ]; then
@@ -199,6 +208,7 @@ started="$(date -u +%s)"
 code=${PIPESTATUS[0]}
 if [ "$code" -eq 2 ]; then
   echo "validate-all: validate-machine.sh refused to run (see above); nothing was packed" >&2
+  rm -rf "$results"
   exit 2
 fi
 
