@@ -841,7 +841,11 @@ int conclude_run(const Ending& ending, std::ostream& out, std::ostream& err) {
     err << "loadforge: cannot compute the result: " << result.error() << "\n";
     return with_output_failure(exit_code_for(report, *ending.config));
   }
-  out << summary_text(result.value(), report, *ending.timeline, summarizer, reading.gaps);
+  std::vector<SourceCost> costs;
+  if (ending.rig != nullptr) {
+    costs = ending.rig->costs();
+  }
+  out << summary_text(result.value(), report, *ending.timeline, summarizer, reading.gaps, costs);
   const int code = exit_code_for(result.value().verdict, controller::all_clean(report),
                                  has_verified_worker(report), report.temperature_stop.has_value(),
                                  report.stop_signal.value_or(0));

@@ -7,9 +7,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+#include <ctime>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -162,6 +166,116 @@ TEST(TelemetryRigTest, ACapacityThatCannotBeHeldSaturates) {
   EXPECT_EQ(timeline_capacity({std::numeric_limits<std::int64_t>::max(), 1,
                                std::numeric_limits<std::size_t>::max()}),
             std::numeric_limits<std::size_t>::max());
+}
+
+// ---- what each source's read costs --------------------------------------------
+
+/// A source that takes as long as it is told, on a clock the test moves.
+class SlowSource final : public telemetry::Source {
+ public:
+  SlowSource(std::string name, std::int64_t* now, std::vector<std::int64_t> takes)
+      : name_(std::move(name)), now_(now), takes_(std::move(takes)) {}
+  [[nodiscard]] std::string_view name() const noexcept override { return name_; }
+  [[nodiscard]] std::vector<telemetry::MetricStatus> probe() override {
+    return {status_of(name_ + ".level", telemetry::Unit::kCelsius, telemetry::Kind::kGauge)};
+  }
+  void sample(std::vector<telemetry::Reading>& out) override {
+    *now_ += takes_.at(next_++);
+    out.emplace_back(telemetry::Gauge{1.0});
+  }
+
+ private:
+  std::string name_;
+  std::int64_t* now_;
+  std::vector<std::int64_t> takes_;
+  std::size_t next_ = 0;
+};
+
+TEST(TelemetryRigTest, EachSourcesReadsAreCountedAndTheLongestAndTheTotalAreKept) {
+  std::int64_t now = 1000;
+  Rig rig(100);
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(
+      std::make_unique<SlowSource>("thermal", &now, std::vector<std::int64_t>{5, 500, 7}));
+  sources.push_back(
+      std::make_unique<SlowSource>("memory", &now, std::vector<std::int64_t>{1, 2, 3}));
+  ASSERT_TRUE(rig.start(std::move(sources), [&now]() -> std::optional<std::int64_t> { return now; })
+                  .has_value());
+  for (std::int64_t round = 1; round <= 3; ++round) {
+    ASSERT_TRUE(rig.sampler().round(round).has_value());
+  }
+  ASSERT_EQ(rig.costs().size(), 2U);
+  EXPECT_EQ(rig.costs()[0].source, "thermal");
+  EXPECT_EQ(rig.costs()[0].reads, 3U);
+  EXPECT_EQ(rig.costs()[0].total_ns, 512);
+  EXPECT_EQ(rig.costs()[0].max_ns, 500) << "the slowest read, and not the last";
+  EXPECT_EQ(rig.costs()[1].source, "memory");
+  EXPECT_EQ(rig.costs()[1].total_ns, 6);
+  EXPECT_EQ(rig.costs()[1].max_ns, 3);
+  EXPECT_EQ(rig.capabilities().sources[0].source, "thermal")
+      << "timing changes nothing the report says";
+}
+
+TEST(TelemetryRigTest, AClockThatCannotBeReadAtEitherEndLeavesTheReadUncounted) {
+  std::int64_t now = 0;
+  int calls = 0;
+  int fail_at = 1;
+  Rig rig(100);
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(
+      std::make_unique<SlowSource>("thermal", &now, std::vector<std::int64_t>{5, 5, 5}));
+  ASSERT_TRUE(rig.start(std::move(sources),
+                        [&]() -> std::optional<std::int64_t> {
+                          return ++calls == fail_at ? std::nullopt : std::optional{now};
+                        })
+                  .has_value());
+  ASSERT_TRUE(rig.sampler().round(1).has_value());  // calls 1 and 2: the start failed
+  fail_at = 4;
+  ASSERT_TRUE(rig.sampler().round(2).has_value());  // calls 3 and 4: the end failed
+  EXPECT_EQ(rig.costs()[0].reads, 0U);
+  fail_at = 0;
+  ASSERT_TRUE(rig.sampler().round(3).has_value());
+  EXPECT_EQ(rig.costs()[0].reads, 1U);
+  EXPECT_EQ(rig.costs()[0].total_ns, 5);
+}
+
+TEST(TelemetryRigTest, AClockThatGoesBackwardsCostsNothingAndNeverANegativeTime) {
+  std::int64_t now = 100;
+  Rig rig(100);
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(std::make_unique<SlowSource>("thermal", &now, std::vector<std::int64_t>{-50}));
+  ASSERT_TRUE(rig.start(std::move(sources), [&now]() -> std::optional<std::int64_t> { return now; })
+                  .has_value());
+  ASSERT_TRUE(rig.sampler().round(1).has_value());
+  EXPECT_EQ(rig.costs()[0].reads, 1U);
+  EXPECT_EQ(rig.costs()[0].total_ns, 0);
+}
+
+TEST(TelemetryRigTest, WithoutAClockNothingIsTimedAndTheSourcesAreTheOnesGiven) {
+  std::int64_t now = 0;
+  Rig rig(100);
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(std::make_unique<SlowSource>("thermal", &now, std::vector<std::int64_t>{5}));
+  ASSERT_TRUE(rig.start(std::move(sources)).has_value());
+  ASSERT_TRUE(rig.sampler().round(1).has_value());
+  EXPECT_TRUE(rig.costs().empty());
+  EXPECT_EQ(now, 5);
+}
+
+TEST(TelemetryRigTest, TheRigOfTheMachineTimesEverySourceOnTheControllersClock) {
+  testing::FakeSyscalls syscalls;
+  syscalls.add_file("/proc/meminfo", "MemTotal: 100 kB\n");
+  platform::FileSystem files(syscalls);
+  auto rig = make_rig(syscalls, files, MachineRoots{}, 100);
+  ASSERT_TRUE(rig.has_value());
+  ASSERT_TRUE(rig.value()->sampler().round(1).has_value());
+  ASSERT_EQ(rig.value()->costs().size(), 7U);
+  for (const SourceCost& cost : rig.value()->costs()) {
+    EXPECT_EQ(cost.reads, 1U) << cost.source;
+  }
+  syscalls.fail_clock(CLOCK_MONOTONIC, EINVAL);
+  ASSERT_TRUE(rig.value()->sampler().round(2).has_value());
+  EXPECT_EQ(rig.value()->costs()[0].reads, 1U) << "a clock that fails is not a cost of zero";
 }
 
 }  // namespace
