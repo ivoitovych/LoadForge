@@ -101,6 +101,7 @@ jobs:
       - run: ./tests/tools/test_tooling.sh
       - run: ./tests/tools/test_git_hooks.sh
       - run: ./tests/tools/test_runtime_deps.sh
+      - run: ./tests/tools/test_validation.sh
       - name: ShellCheck
         # The C++ is compiled with -Werror and a long warning list; the shell
         # that decides whether the C++ may ship was, until now, unchecked. An
