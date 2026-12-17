@@ -68,7 +68,11 @@ degrees Celsius that the machine exposes, which today means `thermal.package`,
 `thermal.core`, `thermal.sensor` and `thermal.zone` (`docs/telemetry-sources.md`). It does not
 choose "the" temperature, because nothing can know which sensor is the package on every
 board: **any one sensor at or above the ceiling stops the run**, a chipset or VRM sensor as
-well as the die. A reading equal to the ceiling counts. The sensors it watches are in the
+well as the die. A reading equal to the ceiling counts. A reading that is not a temperature
+(below -100 C, which includes the 0 K some drives report for "none", or from an input whose
+`tempN_fault` is set) is a sensor that cannot be read, so a machine whose only sensors do that
+is refused as one with none. One that reads a plausible but false constant (273 K) is watched in
+name only, and is the case an exclusion list would not cure either. The sensors it watches are in the
 banner:
 
 ```

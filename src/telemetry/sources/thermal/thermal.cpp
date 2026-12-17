@@ -16,13 +16,21 @@
 namespace loadforge::telemetry {
 namespace {
 
-// Millidegrees Celsius. Absolute zero is the floor: nothing below it is a
-// temperature. A thousand degrees is the ceiling: the 32-bit garbage a failing
-// sensor returns (4294967295, or an unsigned -1 read as signed on a wider
-// type) lands above it. The bounds are physics, not a guess at what a healthy
-// chip says: a chip that reports a fixed -128000 for "not connected" passes
-// them, and the journal fragment records that the range cannot catch it.
-constexpr std::int64_t kMinMilliCelsius = -273'150;
+// Millidegrees Celsius. The floor is -100 C: below any temperature a machine
+// is run at (parts are rated down to -40 C, military ones to -55 C, and a
+// qualification chamber is colder than a cold store but not below -80 C), and
+// above the two values a driver is known to report for "no data": -128 C, the
+// fixed reading of a chip whose input is not connected, and exactly absolute
+// zero (-273.15 C), which the kernel's nvme driver reports for a composite
+// temperature of 0 K, the value a drive that reports none returns
+// (docs/journal/44-implausible-temperatures.md). A reading below the floor is
+// not a temperature, and a sensor that gives one is reported unreadable, so a
+// machine whose only sensor does is not believed watched. A thousand degrees
+// is the ceiling: the 32-bit garbage a failing sensor returns (4294967295, or
+// an unsigned -1 read as signed on a wider type) lands above it. A sentinel
+// inside the range (a drive that reports 273 K, -0.15 C) cannot be told from
+// a temperature by its value, and is not refused.
+constexpr std::int64_t kMinMilliCelsius = -100'000;
 constexpr std::int64_t kMaxMilliCelsius = 1'000'000;
 constexpr double kMilliPerCelsius = 1000.0;
 
@@ -52,6 +60,11 @@ GaugeSpec gauge_spec(Metric metric, std::string path) {
   spec.minimum = kMinMilliCelsius;
   spec.maximum = kMaxMilliCelsius;
   spec.divisor = kMilliPerCelsius;
+  // A hwmon input names its fault file by its own number; a thermal zone has none.
+  if (spec.path.ends_with("_input")) {
+    spec.fault_path =
+        spec.path.substr(0, spec.path.size() - std::string_view{"_input"}.size()) + "_fault";
+  }
   return spec;
 }
 

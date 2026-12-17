@@ -69,6 +69,16 @@ there is no `thermal.package`.** The temperature, if the machine has one, is a
 `thermal.zone` or a `thermal.sensor`; use that series for anything that asks for a
 temperature, including the thermal procedure in `docs/hardware-validation.md`.
 
+**What is not a temperature.** A reading below -100 C or above 1000 C is refused as
+malformed and the sensor is reported unavailable: -128 C is what a chip with nothing on
+its input reports, and exactly -273.15 C (0 K) is what the nvme driver reports for a drive
+that reports none (seen on a cloud instance's NVMe devices, `tests/fixtures/sysfs/thermal/nvme-instance-store`).
+An input whose `tempN_fault` reads 1 is unreadable: the kernel says its measurement is not to
+be trusted. A value inside the range that a driver uses for "no data" (that same device's
+other drive read 273 K, -0.15 C) cannot be told from a cold drive by its value and is
+read as a temperature. A cold store at -40 C is read. Why -100 C:
+`docs/journal/44-implausible-temperatures.md`.
+
 **The temperature ceiling reads these series.** `limits.max_temperature_c` is enforced
 against every `thermal.*` series that is present (any gauge in degrees Celsius, whichever
 source made it): a reading at or above the ceiling from any one of them ends the run. The

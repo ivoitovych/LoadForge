@@ -16,3 +16,10 @@ machine reachable from the stream had one. Those states are built by the tests
 (see the `LOADFORGE P7 FIXTURE BUILDER` files), in the layout of the kernel's
 `Documentation/hwmon/sysfs-interface.rst`, and are not claimed to be
 captures. The journal fragment 09 records this, and what would replace them.
+
+## `thermal/nvme-instance-store`
+
+Captured 2026-12-17 04:37 to 04:46 UTC on a cloud instance with an NVMe instance-store device (kernel 7.0.0,
+x86-64): two hwmon chips, both `nvme`. The boot volume's `temp1_input` reads `-273150` (0 K) and the instance-store
+device's reads `-150` (273 K). It is the first real machine with hwmon files here, and what the thermal source's
+floor is held to (`docs/journal/44-implausible-temperatures.md`). The note in `CAPTURED` names the commands and the files kept.

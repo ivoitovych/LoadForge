@@ -1,0 +1,8 @@
+Captured 2026-12-17 04:37 to 04:46 UTC on a cloud instance with an NVMe instance-store device
+(kernel 7.0.0, x86-64, 4 vCPUs): the two hwmon chips the machine had, both named `nvme`. `hwmon0` is the
+boot volume and `hwmon1` the instance-store device. The files are the machine's own and their values are
+what a read returned; the directory listing was `device name power subsystem temp1_alarm temp1_input
+temp1_label temp1_max temp1_min uevent` for `hwmon0` and `device name power subsystem temp1_alarm temp1_input
+temp1_label uevent` for `hwmon1`. Only the regular files above are kept (`device`, `power`, `subsystem`
+are links or directories, and `uevent` is not read). Neither chip has a `temp1_fault`.
+The commands: `cat /sys/class/hwmon/hwmon*/{name,temp1_input,temp1_label,temp1_max,temp1_min,temp1_alarm}`.

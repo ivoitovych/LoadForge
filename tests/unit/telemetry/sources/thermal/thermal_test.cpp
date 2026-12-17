@@ -256,20 +256,83 @@ TEST_F(ThermalTest, ThermalZonesAreReportedBesideHwmonNotMergedWithIt) {
   EXPECT_DOUBLE_EQ(gauge_of(readings[2]), 30.5);
 }
 
-TEST_F(ThermalTest, ANegativeTemperatureIsAReadingBelowAbsoluteZeroIsNot) {
+TEST_F(ThermalTest, ANegativeTemperatureIsAReadingBelowTheFloorOfMinusAHundredIsNot) {
   add_chip(fs, 0, "nct6775");
   add_temp(fs, 0, 1, "-40000");
-  add_temp(fs, 0, 2, "-273150");
-  add_temp(fs, 0, 3, "-273151");
-  add_temp(fs, 0, 4, "1000000");
-  add_temp(fs, 0, 5, "1000001");
+  add_temp(fs, 0, 2, "-100000");
+  add_temp(fs, 0, 3, "-100001");
+  add_temp(fs, 0, 4, "-128000");
+  add_temp(fs, 0, 5, "-273150");
+  add_temp(fs, 0, 6, "1000000");
+  add_temp(fs, 0, 7, "1000001");
   const std::vector<MetricStatus> statuses = source.probe();
-  ASSERT_EQ(statuses.size(), 5U);
-  EXPECT_FALSE(statuses[0].unavailable.has_value());
-  EXPECT_FALSE(statuses[1].unavailable.has_value());
+  ASSERT_EQ(statuses.size(), 7U);
+  EXPECT_FALSE(statuses[0].unavailable.has_value()) << "a cold store is a place to run a machine";
+  EXPECT_FALSE(statuses[1].unavailable.has_value()) << "the floor itself is a reading";
   EXPECT_EQ(statuses[2].unavailable->kind, Availability::kMalformed);
-  EXPECT_FALSE(statuses[3].unavailable.has_value());
-  EXPECT_EQ(statuses[4].unavailable->kind, Availability::kMalformed);
+  EXPECT_EQ(statuses[3].unavailable->kind, Availability::kMalformed)
+      << "the fixed -128 C of a chip with nothing on its input";
+  EXPECT_EQ(statuses[4].unavailable->kind, Availability::kMalformed) << "0 K";
+  EXPECT_FALSE(statuses[5].unavailable.has_value());
+  EXPECT_EQ(statuses[6].unavailable->kind, Availability::kMalformed);
+}
+
+TEST_F(ThermalTest, ANegativeReadingAfterAGoodOneIsUnavailableInThatRoundAndOnlyThere) {
+  add_chip(fs, 0, "nct6775");
+  add_temp(fs, 0, 1, "30000");
+  ASSERT_EQ(source.probe().size(), 1U);
+  fs.set(temp_path(0, 1), "-273150\n");
+  const std::vector<Reading> bad = sample(source);
+  ASSERT_EQ(bad.size(), 1U);
+  EXPECT_TRUE(std::holds_alternative<Unavailable>(bad[0]));
+  fs.set(temp_path(0, 1), "31000\n");
+  EXPECT_DOUBLE_EQ(gauge_of(sample(source)[0]), 31.0);
+}
+
+TEST_F(ThermalTest, ThePlaceAMachineWithAnNvmeInstanceStoreWasCapturedHasOneSensorTheFloorRefuses) {
+  fs.load(fixtures::fixture("sysfs/thermal/nvme-instance-store"));
+  const std::vector<MetricStatus> statuses = source.probe();
+  ASSERT_EQ(statuses.size(), 2U);
+  ASSERT_TRUE(statuses[0].unavailable.has_value()) << "-273150 is 0 K, which no drive measured";
+  EXPECT_EQ(statuses[0].unavailable->kind, Availability::kMalformed);
+  EXPECT_NE(statuses[0].unavailable->detail.find("-273150"), std::string::npos);
+  EXPECT_FALSE(statuses[1].unavailable.has_value())
+      << "-150 is 273 K: no value tells it from a cold drive, and it is not refused";
+  EXPECT_EQ(statuses[1].metric.provider, "hwmon:nvme");
+}
+
+TEST_F(ThermalTest, ATempFaultOfOneMakesTheInputUnreadableAndNothingElseDoes) {
+  add_chip(fs, 0, "nct6775");
+  add_temp(fs, 0, 1, "30000");
+  add_temp(fs, 0, 2, "31000");
+  add_temp(fs, 0, 3, "32000");
+  add_temp(fs, 0, 4, "33000");
+  fs.set(fixtures::hwmon_dir(0) + "/temp1_fault", "1\n");
+  fs.set(fixtures::hwmon_dir(0) + "/temp2_fault", "0\n");
+  fs.set(fixtures::hwmon_dir(0) + "/temp3_fault", "garbage\n");
+  const std::vector<MetricStatus> statuses = source.probe();
+  ASSERT_EQ(statuses.size(), 4U);
+  ASSERT_TRUE(statuses[0].unavailable.has_value());
+  EXPECT_EQ(statuses[0].unavailable->kind, Availability::kUnreadable);
+  EXPECT_EQ(statuses[0].unavailable->path, fixtures::hwmon_dir(0) + "/temp1_fault");
+  EXPECT_NE(statuses[0].unavailable->detail.find("reports a fault"), std::string::npos);
+  EXPECT_FALSE(statuses[1].unavailable.has_value()) << "0 is no fault";
+  EXPECT_FALSE(statuses[2].unavailable.has_value())
+      << "a fault file that cannot be read says nothing";
+  EXPECT_FALSE(statuses[3].unavailable.has_value()) << "no fault file, no fault";
+  fs.set(fixtures::hwmon_dir(0) + "/temp2_fault", "1\n");
+  const std::vector<Reading> readings = sample(source);
+  ASSERT_EQ(readings.size(), 3U);
+  EXPECT_TRUE(std::holds_alternative<Unavailable>(readings[0])) << "a fault that came later";
+  EXPECT_DOUBLE_EQ(gauge_of(readings[1]), 32.0);
+}
+
+TEST_F(ThermalTest, AThermalZoneHasNoFaultFileAndIsNotAskedForOne) {
+  add_zone(fs, 0, "acpitz", "40000");
+  fs.set("/sys/class/thermal/thermal_zone0/temp_fault", "1\n");
+  const std::vector<MetricStatus> statuses = source.probe();
+  ASSERT_EQ(statuses.size(), 1U);
+  EXPECT_FALSE(statuses[0].unavailable.has_value());
 }
 
 // --- discovery: what is looked at, and what is not a finding

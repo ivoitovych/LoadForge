@@ -52,12 +52,22 @@ Unavailable make_unavailable(const topology::Unavailable& failure, const Remedie
 }
 
 Channel::Channel(platform::FileSystem& filesystem, GaugeSpec spec)
-    : spec_(std::move(spec)), source_(filesystem, spec_.path) {}
+    : spec_(std::move(spec)),
+      source_(filesystem, spec_.path),
+      fault_(filesystem, spec_.fault_path) {}
 
 core::Result<double, topology::Unavailable> Channel::value() {
   auto raw = source_.integer();
   if (!raw.has_value()) {
     return raw.error();
+  }
+  if (!spec_.fault_path.empty()) {
+    const auto fault = fault_.integer();
+    if (fault.has_value() && fault.value() == 1) {
+      return topology::Unavailable{topology::Availability::kUnreadable, spec_.fault_path,
+                                   "the chip reports a fault on this input (" + spec_.fault_path +
+                                       " reads 1), so its measurement is not to be trusted"};
+    }
   }
   const std::int64_t number = raw.value();
   if (number < spec_.minimum || number > spec_.maximum) {

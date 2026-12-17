@@ -78,6 +78,11 @@ struct GaugeSpec {
   double multiplier = 1.0;
   double divisor = 1.0;
   Remedies remedies;
+  /// A sysfs attribute holding 1 while the chip reports a fault on this input
+  /// ("tempN_fault": the measurement should not be trusted; sysfs-interface).
+  /// Empty: the attribute is not looked for. A file that is not there, or
+  /// cannot be read, says nothing, and the reading stands: most drivers have none.
+  std::string fault_path;
 };
 
 class Channel {
@@ -97,6 +102,7 @@ class Channel {
 
   GaugeSpec spec_;
   topology::Source source_;
+  topology::Source fault_;
 };
 
 }  // namespace loadforge::telemetry
