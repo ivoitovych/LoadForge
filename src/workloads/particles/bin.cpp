@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <span>
 
 #include "workloads/particles/spec.hpp"
@@ -37,7 +38,7 @@ std::span<T> typed_span(std::span<std::byte> base, std::size_t offset, std::size
   // The scratch is byte storage the runner owns; the layout puts each array
   // at an offset aligned for its type, so the cast yields an aligned pointer.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  return {reinterpret_cast<T*>(base.subspan(offset, count * sizeof(T)).data()), count};
+  return {reinterpret_cast<T*>(base.subspan(offset).data()), count};
 }
 
 }  // namespace
@@ -68,12 +69,8 @@ void sort_into_cells(std::span<const std::byte> input, const Grid& grid,
     ++binned.cell_start[cell];
   }
   // Counts to first positions; the scatter below moves each to the cell's end.
-  std::uint32_t running = 0;
-  for (std::uint32_t cell = 0; cell < grid.cells; ++cell) {
-    const std::uint32_t count = binned.cell_start[cell];
-    binned.cell_start[cell] = running;
-    running += count;
-  }
+  std::exclusive_scan(binned.cell_start.begin(), binned.cell_start.begin() + grid.cells,
+                      binned.cell_start.begin(), std::uint32_t{0});
   for (std::size_t particle = 0; particle < kParticles; ++particle) {
     const std::array<double, 3> position = position_of(input, particle);
     const std::uint32_t at = binned.cell_start[binned.cell_of[particle]]++;
@@ -87,11 +84,9 @@ void sort_into_cells(std::span<const std::byte> input, const Grid& grid,
     binned.cell_start[cell] = binned.cell_start[cell - 1];
   }
   binned.cell_start[0] = 0;
-  for (std::size_t pad = 0; pad < kMaxLanes; ++pad) {
-    binned.x[kParticles + pad] = 0.0;
-    binned.y[kParticles + pad] = 0.0;
-    binned.z[kParticles + pad] = 0.0;
-  }
+  std::ranges::fill(binned.x.last(kMaxLanes), 0.0);
+  std::ranges::fill(binned.y.last(kMaxLanes), 0.0);
+  std::ranges::fill(binned.z.last(kMaxLanes), 0.0);
 }
 
 std::size_t collect_runs(const Grid& grid, const RowTable& rows,

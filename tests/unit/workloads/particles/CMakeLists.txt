@@ -5,6 +5,7 @@ loadforge_test_suite(loadforge_unit_workloads_particles_tests
     executor_mock_test.cpp
     grid_test.cpp
     kernel_test.cpp
+    spec_test.cpp
     workload_test.cpp
   LINK loadforge_workloads_particles)
 # Threads run under the coverage build; keep gcov's counters from going negative.

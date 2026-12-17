@@ -95,8 +95,8 @@ std::string describe_one(const ThreadFpStateDiffers& error) {
 // tests/unit/worker/executor/ordering_test.cpp, which repeats it:
 //
 //  1. A run's task, context and count reach every thread. run() writes them,
-//     resets next_ and done_, and advances generation_, all under mutex_. A
-//     thread reads them under mutex_ after seeing generation_ move. The
+//     resets next_ and done_, and flips generation_, all under mutex_. A
+//     thread reads them under mutex_ after seeing generation_ change. The
 //     caller's release of mutex_ (in finished_.wait) synchronises-with the
 //     thread's acquire, so the thread sees this run's values, never the last.
 //
@@ -118,8 +118,10 @@ std::string describe_one(const ThreadFpStateDiffers& error) {
 //
 //  4. No thread claims from one run with another run's task. done_ ==
 //     threads() means every thread has left its claim loop for this run, and a
-//     thread re-enters it only after seeing generation_ advance under mutex_ --
-//     which happens after the next run reset next_ under the same mutex.
+//     thread re-enters it only after seeing generation_ flip under mutex_ --
+//     which happens after the next run reset next_ under the same mutex. One
+//     bit is enough for that: run() returns only when every thread has taken
+//     this run's value of it, so no thread is ever a flip behind.
 //
 //  5. Slots are unique among concurrent calls: a slot is a thread, and a
 //     thread runs one task at a time.
@@ -189,7 +191,7 @@ class ThreadPool final : public Executor {
     count_ = count;
     done_ = 0;
     next_.store(0, std::memory_order_seq_cst);
-    ++generation_;
+    generation_ = !generation_;
     wake_.notify_all();
     while (done_ != workers_.size()) {
       finished_.wait(lock);
@@ -250,7 +252,7 @@ class ThreadPool final : public Executor {
     if (worker.failure.has_value()) {
       return;
     }
-    std::uint64_t seen = generation_;
+    bool seen = generation_;
     for (;;) {
       while (generation_ == seen && !stopping_) {
         wake_.wait(lock);
@@ -287,7 +289,7 @@ class ThreadPool final : public Executor {
   std::condition_variable reported_;  ///< A starting thread to the factory.
   std::condition_variable wake_;      ///< The caller to the threads: a run, or stop.
   std::condition_variable finished_;  ///< The last thread out of a run to the caller.
-  std::uint64_t generation_ = 0;
+  bool generation_ = false;           ///< Flipped by every run: a thread waits for it to change.
   bool stopping_ = false;
   Task task_ = nullptr;
   void* context_ = nullptr;

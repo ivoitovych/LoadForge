@@ -177,11 +177,14 @@ TEST(AtomicContend, ShardedUsesOneCounterPerSlotAndTouchesNothingBetween) {
   }
   std::vector<std::uint64_t> partials(9);
   const Config config{.mode = Mode::kSharded, .increments_per_unit = 100, .line_bytes = kLine};
-  ASSERT_TRUE(contend(executor, config, storage.counters, partials).has_value());
+  const auto outcome = contend(executor, config, storage.counters, partials);
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_EQ(outcome.value().total, 900U) << "the counter after the last slot is not a slot";
+  ASSERT_GT(storage.counters.size(), 24U) << "there is a word past the last slot to look at";
   std::uint64_t slot_sum = 0;
-  for (std::size_t word = 0; word < 24; ++word) {
+  for (std::size_t word = 0; word < storage.counters.size(); ++word) {
     const std::uint64_t value = storage.counters[word].load(std::memory_order_relaxed);
-    if (word % 8 == 0) {
+    if (word % 8 == 0 && word < 24) {
       slot_sum += value;
     } else {
       EXPECT_EQ(value, 0xFEEDFACEFEEDFACEULL) << "word " << word << " is between two counters";

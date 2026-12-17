@@ -93,6 +93,11 @@ bool within_reach(int dx, int dy, int dz, int c) {
   return gap(dx) * gap(dx) + gap(dy) * gap(dy) + gap(dz) * gap(dz) < c * c;
 }
 
+int squared_gap(int dx, int dy, int dz) {
+  const auto gap = [](int d) { return std::max(std::abs(d) - 1, 0); };
+  return gap(dx) * gap(dx) + gap(dy) * gap(dy) + gap(dz) * gap(dz);
+}
+
 TEST(ParticlesGrid, TheRowsCoverExactlyTheCellsThatCanHoldANeighbour) {
   for (const std::uint32_t cells : kCellsPerCutoff) {
     const int c = static_cast<int>(cells);
@@ -109,6 +114,26 @@ TEST(ParticlesGrid, TheRowsCoverExactlyTheCellsThatCanHoldANeighbour) {
           }
           EXPECT_EQ(covering, within_reach(dx, dy, dz, c) ? 1 : 0)
               << "c " << c << " offset " << dx << " " << dy << " " << dz;
+        }
+      }
+    }
+  }
+}
+
+// The row table skips a row when its nearest cell is exactly at the cutoff, and
+// stops a row at the last cell strictly inside it. A cell exactly at the cutoff
+// is neither: whether the table would take it in or leave it out is a question
+// no configuration asks, because no decomposition has a cell at that distance.
+// This holds the premise, so a decomposition added to kCellsPerCutoff that does
+// have one fails here, where it can be decided, rather than passing unseen.
+TEST(ParticlesGrid, NoDecompositionPutsACellExactlyAtTheCutoff) {
+  for (const std::uint32_t cells : kCellsPerCutoff) {
+    const int c = static_cast<int>(cells);
+    for (int dz = -c; dz <= c; ++dz) {
+      for (int dy = -c; dy <= c; ++dy) {
+        for (int dx = -c; dx <= c; ++dx) {
+          EXPECT_NE(squared_gap(dx, dy, dz), c * c)
+              << "c " << c << " " << dx << " " << dy << " " << dz;
         }
       }
     }

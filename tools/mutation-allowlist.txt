@@ -12,4 +12,25 @@
 # one whose mutant no longer survives -- fails the build: an allowlist that
 # outlives its mutant is a permission nobody reviewed.
 #
-# Empty. Any surviving mutant currently fails the build.
+# Any surviving mutant that is not listed here fails the build.
+
+# A cell exactly at the cutoff: no decomposition has one. The row table skips a
+# row whose nearest cell is at distance^2 >= c^2 (the first key, `>=` as `>`),
+# and cuts a row at the last cell with gap^2 < c^2 - used (the second, `<` as
+# `<=`). Each differs from its mutant only when a sum of squared gaps is exactly
+# c^2. For c in kCellsPerCutoff = {1, 2, 4} no sum of three squared gaps
+# (each of 0, 1, 4, 9, from |offset| <= c) is c^2 = 1, 4 or 16, which the test
+# ParticlesGrid.NoDecompositionPutsACellExactlyAtTheCutoff checks over every
+# offset, so a decomposition added later fails there first.
+src/workloads/particles/grid.cpp:45:16:cxx_ge_to_gt
+src/workloads/particles/grid.cpp:50:31:cxx_lt_to_le
+
+# A force term at t = 1 - q/4 exactly 0. The kernels skip the term when
+# t <= 0; the mutant adds it when t == 0. Then q == 4 is finite, so dx, dy and dz
+# are finite, w = t*t = +0 and each of w*dx, w*dy, w*dz is +0 or -0. An
+# accumulator starts at +0 and a round-to-nearest sum is -0 only when both
+# operands are, so it is never -0, and adding +-0 leaves it bit for bit the
+# same. A NaN t is not 0 and is handled alike by both. The vector kernel adds
+# the same +-0 under its mask.
+src/workloads/particles/kernel_scalar.cpp:28:15:cxx_le_to_lt
+src/workloads/particles/lane_kernel.hpp:95:25:cxx_le_to_lt

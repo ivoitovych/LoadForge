@@ -124,6 +124,19 @@ TEST(DenseLinearKernels, ScalarAlwaysTheVectorPathsExactlyWhereBuiltAndNeverAvx5
 
 // ---- the plan -----------------------------------------------------------------
 
+TEST(DenseLinearGenerate, WritesTheUnitsInputAndNothingBeyondIt) {
+  const auto workload = testing::make(testing::config_for(IsaPath::kScalar));
+  ASSERT_NE(workload, nullptr);
+  const std::size_t size = workload->plan().input_bytes;
+  Bytes buffer(size + 16, std::byte{0x5A});
+  workload->generate(3, std::span<std::byte>(buffer).first(size));
+  EXPECT_EQ(Bytes(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size)),
+            testing::generated(*workload, 3));
+  for (std::size_t at = size; at < buffer.size(); ++at) {
+    EXPECT_EQ(buffer[at], std::byte{0x5A}) << "byte " << at - size << " past the input";
+  }
+}
+
 TEST(DenseLinearPlan, TheFiguresOfOneUnit) {
   const auto workload = testing::make(testing::config_for(IsaPath::kScalar));
   ASSERT_NE(workload, nullptr);

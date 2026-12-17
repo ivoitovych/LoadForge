@@ -243,9 +243,14 @@ inline constexpr double kCandidateLimit = kCutoffSquared * (1.0 + 1.0 / 10995116
 
 /// E, the bound on the error of one component of one term (derivation 1(f)).
 [[nodiscard]] constexpr double term_error() noexcept {
-  const double d_max = 2.0 * (1.0 + gamma(6));
-  const double w_max = (1.0 + gamma(7)) * (1.0 + gamma(7)) * (1.0 + kUnitRoundoff);
-  const double eps_w = (2.0 * gamma(7) + kUnitRoundoff) * (1.0 + gamma(7)) * (1.0 + gamma(7));
+  // Not const: a const local with a constant initialiser is evaluated by the
+  // compiler, and its operators would never run in a test.
+  // NOLINTBEGIN(misc-const-correctness)
+  double d_max = 2.0 * (1.0 + gamma(6));
+  // The derivation's last factor, 1 + u, is 1 in binary64 (the tie rounds to even).
+  double w_max = (1.0 + gamma(7)) * (1.0 + gamma(7));
+  double eps_w = (2.0 * gamma(7) + kUnitRoundoff) * (1.0 + gamma(7)) * (1.0 + gamma(7));
+  // NOLINTEND(misc-const-correctness)
   return d_max * (kUnitRoundoff * (1.0 + w_max) + eps_w);
 }
 

@@ -43,6 +43,21 @@ Bytes literal_head(std::initializer_list<unsigned> head, std::size_t count) {
   return concat({bytes_of(head), Bytes(count, std::byte{'x'})});
 }
 
+TEST(Lz4Block, AnInputNoLongerThanTheMatchFindLimitNeverTouchesTheTable) {
+  for (const std::size_t size : {kMatchFindLimit - 1, kMatchFindLimit}) {
+    const Bytes input(size, std::byte{'a'});
+    Bytes block(compress_bound(size));
+    Bytes table(kTableBytes, std::byte{0xAB});
+    static_cast<void>(compress_block(input, block, table));
+    EXPECT_EQ(table, Bytes(kTableBytes, std::byte{0xAB})) << size << " bytes";
+  }
+  const Bytes input(kMatchFindLimit + 1, std::byte{'a'});
+  Bytes block(compress_bound(input.size()));
+  Bytes table(kTableBytes, std::byte{0xAB});
+  static_cast<void>(compress_block(input, block, table));
+  EXPECT_NE(table, Bytes(kTableBytes, std::byte{0xAB})) << "one byte more is searched";
+}
+
 TEST(Lz4Sequence, LiteralLengthsEitherSideOfEachEscape) {
   const auto literals = [](std::size_t count) { return Bytes(count, std::byte{'x'}); };
   EXPECT_EQ(sequence({}, 0, 0), bytes_of({0x00}))

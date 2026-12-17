@@ -6,6 +6,7 @@
 # executors (ADR 0003). support.hpp is shared with this module's other tiers.
 loadforge_test_suite(loadforge_unit_workloads_dense_linear_tests
   SOURCES
+    spec_test.cpp
     workload_test.cpp
     scalar_kernel_test.cpp
     executor_mock_test.cpp
