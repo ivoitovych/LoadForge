@@ -83,7 +83,7 @@ Others: not checked.
 
 **Strong: the exclusion can wait; the evidence must not.** Reading too high is visible and named, the unsafe case is reading too low, and an
 exclusion does not help there. The project has no capture of a real machine's sensors, so any exclusion
-syntax would be designed without one. **Strong: do B now**, in task 4's scripts and in the result (so the
+syntax would be designed without one. **Strong: do B now**, in item 44's scripts and in the result (so the
 evidence exists after any run, and not only after a dedicated capture). **Moderate: E and D are
 worth doing before 1.0 because they close the unsafe row, and they are small and reversible**; D's
 value of -50 °C is a judgement, bounded below by -128 (the one sentinel the source comment records) and above by
@@ -111,6 +111,6 @@ A sensor that is not the die and is over the ceiling in the second, or that read
 4. **C**, later, with the evidence: `limits.ignore_sensors` (list of series names as the banner prints them) and `--ignore-sensor`; `TemperatureWatch`'s
    constructor skips them; the capabilities report marks them "not watched"; the refusal for "nothing left to watch" applies to what remains; one test per
    path (excluded sensor hot: no stop; every sensor excluded: refused); version bump with `ended_by`.
-5. **Validation (task 4).** Per machine: the `find/grep` of §4, `cat /sys/devices/system/cpu/cpu0/cache/index*/coherency_line_size`, `loadforge --version`,
+5. **Validation (item 44).** Per machine: the `find/grep` of §4, `cat /sys/devices/system/cpu/cpu0/cache/index*/coherency_line_size`, `loadforge --version`,
    the two ceiling runs of §4, and a note of the chip names (`cat /sys/class/hwmon/hwmon*/name`). Save under a dated directory with the machine's name.
 6. Documents: `docs/safety.md` §2 (the two directions and what the ceiling does with each), `docs/telemetry-sources.md`, a `docs/journal/` fragment, ROADMAP items 42 and 43.

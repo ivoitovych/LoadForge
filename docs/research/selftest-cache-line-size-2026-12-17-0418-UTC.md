@@ -85,7 +85,7 @@ and a passing selftest is unchanged (§2.1); that is why the strength is moderat
 **What stays with the owner:** whether the extra line is wanted (a preference); and which of their machines
 report what, which only their hardware settles. The experiment: on each machine to be validated run
 `cat /sys/devices/system/cpu/cpu0/cache/index*/coherency_line_size`, then `loadforge selftest` and
-`loadforge stress --test sort --duration 2s`, and record the three results together (task 4's scripts should
+`loadforge stress --test sort --duration 2s`, and record the three results together (item 44's scripts should
 capture them; see §5).
 
 ## 5. Implementation brief
@@ -103,4 +103,4 @@ capture them; see §5).
    the workloads receive 128; a fake with no `coherency_line_size` → "assumed", still exit 0; a topology failure → "assumed", still exit 0.
 5. Documents: `docs/journal/34e-selftest.md` (the bullet "Cache-line size" gets a pointer to a fragment), the README selftest
    paragraph, ROADMAP item 43; no schema change.
-6. For task 4 (hardware validation): record `coherency_line_size` for every cache index with each machine's results.
+6. For item 44 (hardware validation): record `coherency_line_size` for every cache index with each machine's results.
