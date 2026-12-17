@@ -8,14 +8,12 @@
 #include <utility>
 #include <variant>
 
+#include "controller/results/build_flags.hpp"
 #include "core/parse_number.hpp"
 #include "core/result.hpp"
 #include "core/version.hpp"
 #include "resources/memory_budget.hpp"
 
-#ifndef LOADFORGE_BUILD_FLAGS
-#error "LOADFORGE_BUILD_FLAGS is defined by src/controller/results/CMakeLists.txt"
-#endif
 #ifndef LOADFORGE_GIT_COMMIT
 #error "LOADFORGE_GIT_COMMIT is defined by src/controller/results/CMakeLists.txt"
 #endif

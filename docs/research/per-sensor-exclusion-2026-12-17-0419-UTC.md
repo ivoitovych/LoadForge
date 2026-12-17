@@ -93,7 +93,7 @@ taken (so one bump covers both).
 
 **What stays with the owner:** the list of sensors on their real machines (their hardware). The experiment that
 settles it: on each machine run `find /sys/class/hwmon /sys/class/thermal -name 'temp*' -o -name 'type' -o -name name`
-with the values (`grep -r . ` on those files), then `loadforge stress --test sort --duration 5s --max-temperature 200`, and
+with the values (`grep -r . ` on those files), then `loadforge stress --test sort --duration 5s --max-temperature 150`, and
 the same with `--max-temperature 1`: the first must run and list the sensors, the second must be refused at start naming a sensor.
 A sensor that is not the die and is over the ceiling in the second, or that reads constant in the first, is the evidence for C.
 

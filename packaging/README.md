@@ -10,7 +10,9 @@ same files.
 | `build-release.sh` | Builds the static and the dynamic artifact for this machine, reads each back with the project's gates, makes the tarballs and the Debian package, runs each unpacked copy, writes the checksums |
 | `build-deb.sh` | Makes the Debian package from a dynamically linked binary (called by the above) |
 | `test-deb.sh` | Installs a package, runs the installed copy, removes it, checks nothing is left (needs root) |
-| `validate-machine.sh` | The scripted half of the hardware validation: runs a binary through the checklist's commands and writes the results file (`docs/hardware-validation.md`) |
+| `validate-all.sh` | The one command of the hardware validation on a machine: a tarball, a binary or a build directory in, one results directory and one tarball out (`docs/hardware-validation.md`) |
+| `validate-machine.sh` | What `validate-all.sh` runs: the checklist's commands and measurements on one binary, writing the results file |
+| `stick.sh` | Copies the artifacts and the scripts onto a mounted stick; makes a new filesystem on a device only when it is named twice (a dry run otherwise) |
 
 ## What a release is
 
@@ -23,7 +25,7 @@ Two artifacts, for each of x86-64 and ARM64:
 
 and one `loadforge-VERSION-linux-ARCH.SHA256SUMS` per architecture (a release merges them
 into `SHA256SUMS`). Every tarball holds `loadforge`, `LICENSE`, `NOTICE`, `README.md`,
-`validate-machine.sh` and `docs/` (architecture, safety, telemetry sources, the hardware
+the validation scripts (`validate-all.sh`, `validate-machine.sh`, `capture-sysfs.sh`, `check-t11.sh`, `summarize-validation.sh`) and `docs/` (architecture, safety, telemetry sources, the hardware
 checklist). The package installs `/usr/bin/loadforge` and the same documents under
 `/usr/share/doc/loadforge/`.
 

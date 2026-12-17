@@ -204,7 +204,7 @@ TEST(CliSchedule, ARunThatCannotBeScheduledIsRefusedBeforeAnyWorker) {
 
 // --- the runs themselves, with real workers ---------------------------------------------------
 
-TEST(CliSchedule, AMixedRunRotatesTheWorkersAndKeepsVerifyingAndSaysSo) {
+TEST(RealProcessCliSchedule, AMixedRunRotatesTheWorkersAndKeepsVerifyingAndSaysSo) {
   const LinkToTheBinary link;
   const Outcome r = run_test(link, {"mixed", "--duration", "5s", "--rotation", "1s", "--workers",
                                     "2", "--footprint", "1MiB", "--seed", "11"});
@@ -219,7 +219,7 @@ TEST(CliSchedule, AMixedRunRotatesTheWorkersAndKeepsVerifyingAndSaysSo) {
   EXPECT_EQ(r.out.find("refused rebind"), std::string::npos) << r.out;
 }
 
-TEST(CliSchedule, ACyclingRunRaisesAndLowersTheLoadOfOneWorkload) {
+TEST(RealProcessCliSchedule, ACyclingRunRaisesAndLowersTheLoadOfOneWorkload) {
   const LinkToTheBinary link;
   const Outcome r =
       run_test(link, {"cycling", "--workload", "compression", "--cycle", "load", "--duration", "5s",
@@ -231,7 +231,7 @@ TEST(CliSchedule, ACyclingRunRaisesAndLowersTheLoadOfOneWorkload) {
   EXPECT_NE(r.out.find("2 of 2 worker(s) completed"), std::string::npos) << r.out;
 }
 
-TEST(CliSchedule, TheCyclingOfCoresPausesSomeWorkersAndNotOthers) {
+TEST(RealProcessCliSchedule, TheCyclingOfCoresPausesSomeWorkersAndNotOthers) {
   const LinkToTheBinary link;
   const Outcome r =
       run_test(link, {"cycling", "--workload", "compression", "--cycle", "cores", "--duration",
@@ -243,7 +243,7 @@ TEST(CliSchedule, TheCyclingOfCoresPausesSomeWorkersAndNotOthers) {
 
 // --- the journal ---------------------------------------------------------------------------------
 
-TEST(CliJournal, ARunWritesItAndTheNextOneSaysHowItEnded) {
+TEST(RealProcessCliJournal, ARunWritesItAndTheNextOneSaysHowItEnded) {
   const LinkToTheBinary link;
   const Directory directory;
   const std::string path = directory.file("run.lfj");
@@ -255,7 +255,10 @@ TEST(CliJournal, ARunWritesItAndTheNextOneSaysHowItEnded) {
   EXPECT_EQ(shown.code, 0) << shown.err;
   EXPECT_NE(shown.out.find("ended cleanly; "), std::string::npos) << shown.out;
   EXPECT_NE(shown.out.find("phase \"run\" workload compression"), std::string::npos) << shown.out;
-  EXPECT_NE(shown.out.find("phase \"stop\""), std::string::npos) << shown.out;
+  // No "stop" entry is asserted: the controller writes one when its own tick sees the deadline,
+  // and a worker that reaches the same deadline on its own clock (it started a few milliseconds
+  // before the controller's mark) can leave first, so that the run ends with "run" and "done"
+  // alone. Measured: 16 of 200 one-second runs (docs/journal/40-two-single-failures.md).
   EXPECT_NE(shown.out.find("phase \"done\""), std::string::npos) << shown.out;
 
   const Outcome second = run_test(link, {"compression", "--duration", "1s", "--workers", "1",
@@ -266,7 +269,7 @@ TEST(CliJournal, ARunWritesItAndTheNextOneSaysHowItEnded) {
   EXPECT_FALSE(std::filesystem::exists(path + ".1")) << "a clean one is not kept";
 }
 
-TEST(CliJournal, ARunThatWasKilledLeavesAJournalTheNextRunKeepsAndNames) {
+TEST(RealProcessCliJournal, ARunThatWasKilledLeavesAJournalTheNextRunKeepsAndNames) {
   const LinkToTheBinary link;
   const Directory directory;
   const std::string path = directory.file("run.lfj");

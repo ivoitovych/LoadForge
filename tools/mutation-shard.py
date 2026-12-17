@@ -45,6 +45,8 @@ Subcommands:
     targets SHARD           the test executables that hold the shard's tests, one per line
     unit-targets --scope P [--scope P ...] [--exclude E ...]
                             the same for a unit of the CI plan: paths and what it leaves out
+    runs                    the CI plan's units on standard input, as JSON; the runs they come to
+                            (one per test executable, and per slice of a heavy one), as JSON
     mull-config SHARD       the shard's mull.yml, on standard output
     gtest-filter            the filter every mutant's test run is given
     check-processes BINARY  run the test binary and check the filter against it
@@ -266,6 +268,72 @@ def targets_of(root: pathlib.Path, paths: list[str], excludes: list[str], label:
     return found
 
 
+# ---- runs ------------------------------------------------------------------------
+
+SLICES_FILE = "tools/mutation-slices.txt"
+
+
+def load_slices(root: pathlib.Path) -> dict[str, int]:
+    """Test executable (CMake target) -> the number of slices its sweep is cut into.
+
+    One line each, 'TARGET SLICES', '#' to the end of a line a comment. A target
+    that is not listed is one slice.
+    """
+    path = root / SLICES_FILE
+    found: dict[str, int] = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        text = line.split("#", 1)[0].split()
+        if not text:
+            continue
+        if len(text) != 2 or not text[1].isdigit() or int(text[1]) < 2:
+            raise ShardFailure(
+                f"{path}:{number}: expected 'TARGET SLICES' with SLICES at least 2, got {line!r}"
+            )
+        if text[0] in found:
+            raise ShardFailure(f"{path}:{number}: {text[0]} is listed twice")
+        found[text[0]] = int(text[1])
+    return found
+
+
+def runs(units: list[dict], slices: dict[str, int]) -> list[dict]:
+    """The runs of the CI plan: one per unit, test executable and slice.
+
+    A unit's executables used to be swept one after the other in one job, and the
+    jobs that held a slow test program ran past the hour (docs/journal/35-mutation-gate-infra.md).
+    A run is one job, so what a job does is bounded by one executable's tests, and
+    the executables of a unit are judged together afterwards (the gate merges the
+    runs by mutant, as it always has). A slice is the share of an executable's tests
+    that GoogleTest's own sharding gives it (GTEST_TOTAL_SHARDS, GTEST_SHARD_INDEX):
+    the slices of one executable together run every test once, and a mutant that
+    survives one slice and is killed by another is a killed mutant.
+    """
+    known = {target for unit in units for target in unit["targets"]}
+    stale = sorted(set(slices) - known)
+    if stale:
+        raise ShardFailure(
+            f"{SLICES_FILE} names {stale}, which no unit of the plan runs; remove the line "
+            "(a slice count for nothing is a record that no longer describes the tree)"
+        )
+    found = []
+    for unit in units:
+        for target in unit["targets"]:
+            count = slices.get(target, 1)
+            for index in range(count):
+                suffix = f"-{index + 1}of{count}" if count > 1 else ""
+                found.append(
+                    {
+                        "unit": unit["name"],
+                        "id": f"{unit['name']}--{target}{suffix}",
+                        "target": target,
+                        "scopes": unit["scopes"],
+                        "excludes": unit["excludes"],
+                        "slice": index,
+                        "slices": count,
+                    }
+                )
+    return found
+
+
 # ---- check-processes -----------------------------------------------------------
 
 PROCESS_CALL_RE = re.compile(r"^\d+\s+(?P<call>fork|vfork|clone|clone3)\(")
@@ -407,6 +475,7 @@ def main() -> int:
     )
     unit_targets_parser.add_argument("--scope", action="append", required=True)
     unit_targets_parser.add_argument("--exclude", action="append", default=[])
+    sub.add_parser("runs", help="the units of the plan on stdin; their runs, as JSON")
     sub.add_parser("gtest-filter", help="the filter every mutant's tests run with")
     check_parser = sub.add_parser("check-processes", help="check the filter against a binary")
     check_parser.add_argument("binary")
@@ -433,6 +502,8 @@ def main() -> int:
             print("\n".join(targets(root, args.shard)))
         elif args.command == "unit-targets":
             print("\n".join(targets_of(root, args.scope, args.exclude, "unit")))
+        elif args.command == "runs":
+            print(json.dumps(runs(json.load(sys.stdin), load_slices(root)), separators=(",", ":")))
         elif args.command == "gtest-filter":
             print(GTEST_FILTER)
         else:

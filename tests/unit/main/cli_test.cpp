@@ -607,7 +607,7 @@ TEST(CliStressTest, ATestThatCannotNameItsExecutableOrDescribeTheMachineIsRefuse
   }
 }
 
-TEST(CliStressTest, ATestRunsRealWorkersForRealAndReportsWhatTheyChecked) {
+TEST(RealProcessCliStressTest, ATestRunsRealWorkersForRealAndReportsWhatTheyChecked) {
   const LinkToTheBinary link;
   std::ostringstream out;
   std::ostringstream err;
@@ -636,7 +636,7 @@ TEST(CliStressTest, ATestRunsRealWorkersForRealAndReportsWhatTheyChecked) {
       << text;
 }
 
-TEST(CliStressTest, ATestsCeilingOnAMachineWithNoSensorIsRefusedBeforeAnyWorkerStarts) {
+TEST(RealProcessCliStressTest, ATestsCeilingOnAMachineWithNoSensorIsRefusedBeforeAnyWorkerStarts) {
   const LinkToTheBinary link;
   const std::filesystem::path bare =
       std::filesystem::temp_directory_path() / ("loadforge-cli-bare-" + std::to_string(::getpid()));
@@ -666,7 +666,8 @@ TEST(CliStressTest, ATestsCeilingOnAMachineWithNoSensorIsRefusedBeforeAnyWorkerS
   std::filesystem::remove_all(bare, ignored);
 }
 
-TEST(CliStressTest, WithoutWorkersOrAFootprintATestTakesOneWorkerPerCpuTheProcessMayUse) {
+TEST(RealProcessCliStressTest,
+     WithoutWorkersOrAFootprintATestTakesOneWorkerPerCpuTheProcessMayUse) {
   const LinkToTheBinary link;
   std::ostringstream out;
   std::ostringstream err;
@@ -707,7 +708,7 @@ TEST(CliStressTest, EveryOutputOptionIsRefusedByNameWhenItIsMisused) {
   }
 }
 
-TEST(CliStressTest, ARunThatSamplesNothingStatesWhatTheMachineOffersInItsBannerAlone) {
+TEST(RealProcessCliStressTest, ARunThatSamplesNothingStatesWhatTheMachineOffersInItsBannerAlone) {
   const LinkToTheBinary link;
   std::ostringstream out;
   std::ostringstream err;
@@ -724,7 +725,7 @@ TEST(CliStressTest, ARunThatSamplesNothingStatesWhatTheMachineOffersInItsBannerA
   EXPECT_EQ(text.find("result written"), std::string::npos);
 }
 
-TEST(CliStressTest, AVerifiedRunSamplesTelemetryAndWritesTheResultWhenAskedTo) {
+TEST(RealProcessCliStressTest, AVerifiedRunSamplesTelemetryAndWritesTheResultWhenAskedTo) {
   const LinkToTheBinary link;
   const std::filesystem::path directory = std::filesystem::temp_directory_path() /
                                           ("loadforge-cli-result-" + std::to_string(::getpid()));
