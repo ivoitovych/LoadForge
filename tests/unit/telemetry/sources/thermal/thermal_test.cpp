@@ -281,11 +281,11 @@ TEST_F(ThermalTest, ANegativeReadingAfterAGoodOneIsUnavailableInThatRoundAndOnly
   add_chip(fs, 0, "nct6775");
   add_temp(fs, 0, 1, "30000");
   ASSERT_EQ(source.probe().size(), 1U);
-  fs.set(temp_path(0, 1), "-273150\n");
+  fs.set(fixtures::temp_path(0, 1), "-273150\n");
   const std::vector<Reading> bad = sample(source);
   ASSERT_EQ(bad.size(), 1U);
   EXPECT_TRUE(std::holds_alternative<Unavailable>(bad[0]));
-  fs.set(temp_path(0, 1), "31000\n");
+  fs.set(fixtures::temp_path(0, 1), "31000\n");
   EXPECT_DOUBLE_EQ(gauge_of(sample(source)[0]), 31.0);
 }
 

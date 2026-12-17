@@ -62,8 +62,10 @@ GaugeSpec gauge_spec(Metric metric, std::string path) {
   spec.divisor = kMilliPerCelsius;
   // A hwmon input names its fault file by its own number; a thermal zone has none.
   if (spec.path.ends_with("_input")) {
-    spec.fault_path =
-        spec.path.substr(0, spec.path.size() - std::string_view{"_input"}.size()) + "_fault";
+    std::string fault = spec.path;
+    fault.resize(fault.size() - std::string_view{"_input"}.size());
+    fault += "_fault";
+    spec.fault_path = std::move(fault);
   }
   return spec;
 }

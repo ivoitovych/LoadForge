@@ -64,9 +64,11 @@ core::Result<double, topology::Unavailable> Channel::value() {
   if (!spec_.fault_path.empty()) {
     const auto fault = fault_.integer();
     if (fault.has_value() && fault.value() == 1) {
+      std::string detail = "the chip reports a fault on this input (";
+      detail += spec_.fault_path;
+      detail += " reads 1), so its measurement is not to be trusted";
       return topology::Unavailable{topology::Availability::kUnreadable, spec_.fault_path,
-                                   "the chip reports a fault on this input (" + spec_.fault_path +
-                                       " reads 1), so its measurement is not to be trusted"};
+                                   std::move(detail)};
     }
   }
   const std::int64_t number = raw.value();
