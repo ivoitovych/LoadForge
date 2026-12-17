@@ -70,6 +70,24 @@ TEST(CsvWriterTest, TheWholeResultIsValidCsvAndKeepsEverythingItHad) {
   EXPECT_NE(find_row(records, "workloads[0].findings[0].telemetry[2].reading"), nullptr);
 }
 
+TEST(CsvWriterTest, WhyTheRunEndedFollowsTheTreeAsRowsOfItsOwn) {
+  results::RunResult run = rich_run();
+  run.requested_duration_ns = 60'000'000'000;
+  run.ended_by.code = results::EndCode::kSignal;
+  run.ended_by.words = "SIGINT, 3.000 s into the run";
+  run.ended_by.signal = 2;
+  run.ended_by.at_ns = 3'000'000'000;
+  const auto records = parse_csv(written(run));
+  EXPECT_EQ((*find_row(records, "requested_duration_ns"))[2], "60000000000");
+  EXPECT_EQ((*find_row(records, "ended_by.code"))[2], "signal");
+  EXPECT_EQ((*find_row(records, "ended_by.words"))[2], "SIGINT, 3.000 s into the run");
+  EXPECT_EQ((*find_row(records, "ended_by.signal"))[2], "2");
+  EXPECT_EQ((*find_row(records, "ended_by.forced"))[2], "false");
+  const CsvRecord* sensor = find_row(records, "ended_by.sensor");
+  ASSERT_NE(sensor, nullptr);
+  EXPECT_EQ((*sensor)[3], "absent") << "a field the cause does not have is absent, never zero";
+}
+
 TEST(CsvWriterTest, EveryAbsentValueIsAnEmptyCellWithTheReasonBesideIt) {
   const auto records = parse_csv(written(bare_run()));
   for (const char* name : {"git_commit", "cpu_model", "temperature_at_start_c", "fp_environment",

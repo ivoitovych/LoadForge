@@ -47,7 +47,7 @@
 
 namespace loadforge::results {
 
-inline constexpr std::uint32_t kSchemaVersion = 3;
+inline constexpr std::uint32_t kSchemaVersion = 4;
 
 // Version 2 (contract change of the M3 corrections): a counter's summary carries
 // `resets` (statistics/signature.hpp); the unit "microjoules" exists, and the
@@ -58,6 +58,10 @@ inline constexpr std::uint32_t kSchemaVersion = 3;
 // `physical_package`, `decomposition` and `footprint_bytes`, and `physical_core` is
 // the core's id within its package; a workload carries `lock_policy` and
 // `memory_lock` (what the runner did about locking the working set).
+
+// Version 4: a result carries `requested_duration_ns` and `ended_by`, why the run ended
+// (EndedBy below). The verdict is unchanged: it says what was checked, and `ended_by`
+// says whether the run lasted as long as it was asked to.
 
 /// The run fingerprint (F12): the operating context two runs must share to be
 /// compared. Every field the machine might not tell us is optional.
@@ -172,11 +176,70 @@ enum class Verdict : std::uint8_t { kClean, kCorrectedErrors, kIncomplete, kFind
 inline constexpr std::string_view kCorrectedErrorsMetric = "edac.corrected";
 inline constexpr std::string_view kUncorrectedErrorsMetric = "edac.uncorrected";
 
+/// Why the run ended, beside the verdict and not part of it: a run stopped at
+/// 3 s of 60 whose every unit was checked is clean, and is not a run of 60 s.
+///
+///   kDeadline               the run lasted as long as it was asked to.
+///   kSignal                 SIGINT or SIGTERM stopped it.
+///   kTemperatureCeiling     a sensor read at or above the ceiling.
+///   kTemperatureUnwatched   no sensor could be read for too long to enforce it.
+///   kWorkersGone            every worker left before the deadline, and no stop
+///                           was asked for.
+enum class EndCode : std::uint8_t {
+  kDeadline,
+  kSignal,
+  kTemperatureCeiling,
+  kTemperatureUnwatched,
+  kWorkersGone
+};
+
+/// The code as a rendering writes it.
+[[nodiscard]] constexpr std::string_view code_name(EndCode code) noexcept {
+  switch (code) {
+    case EndCode::kDeadline:
+      return "deadline";
+    case EndCode::kSignal:
+      return "signal";
+    case EndCode::kTemperatureCeiling:
+      return "temperature_ceiling";
+    case EndCode::kTemperatureUnwatched:
+      return "temperature_unwatched";
+    case EndCode::kWorkersGone:
+      return "workers_gone";
+  }
+  return "unrecognised";
+}
+
+/// `code` is the first cause in time when several occurred (at a tie the
+/// ceiling, then the signal, then the deadline); `words` is the producer's
+/// sentence and names the others that followed. The other members describe the
+/// cause `code` names and are absent otherwise.
+///
+///   signal, forced   the signal number; a second signal killed the workers.
+///   at_ns            into the run, the controller's elapsed time, when the cause
+///                    was seen; absent for the deadline.
+///   sensor, celsius, ceiling_c   kTemperatureCeiling: what read what; ceiling_c
+///                    is also set for kTemperatureUnwatched.
+///   blind_ns         kTemperatureUnwatched: how long no sensor was read.
+struct EndedBy {
+  EndCode code = EndCode::kDeadline;
+  std::string words = "the deadline";
+  std::optional<std::uint32_t> signal;
+  bool forced = false;
+  std::optional<std::int64_t> at_ns;
+  std::optional<std::string> sensor;
+  std::optional<double> celsius;
+  std::optional<std::int64_t> ceiling_c;
+  std::optional<std::int64_t> blind_ns;
+};
+
 /// The whole run.
 struct RunResult {
   std::uint32_t schema_version = kSchemaVersion;
   config::Mode mode = config::Mode::kStress;
   std::int64_t elapsed_ns = 0;
+  std::int64_t requested_duration_ns = 0;  ///< What the run was asked for.
+  EndedBy ended_by;
   Fingerprint fingerprint;
   telemetry::CapabilityReport capabilities;
   statistics::LoadSignature signature;

@@ -119,3 +119,5 @@ A second place to say it for `--config` would let the command line override the 
 The session that built this ended at a container restart (2026-10-23 00:18 UTC) before it reported its final
 gate runs; every commit was pushed. The gates for the merged tree are CI's, on both
 architectures, in the pull request that lands this.
+
+**Answered 2026-12-17:** the run-level reason D8 left out is `ended_by` of result schema 4 (`docs/journal/39-ended-by.md`).

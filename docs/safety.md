@@ -29,8 +29,9 @@ sensors say.
   sees the ceiling ends the run without a report, and the crash journal (section 3) is what
   survives.
 - Between the reading that crosses the ceiling and the last worker stopping there is time:
-  up to one sample interval (1 s by default, `--sample-interval`) before the reading is
-  taken, then the stop (section 2). The measured case is in section 2; plan for seconds,
+  up to one sample interval (1 s, which is also the longest a run with a ceiling samples at:
+  a longer `--sample-interval` is shortened to it) before the reading is taken, then the
+  stop (section 2). The measured case is in section 2; plan for seconds,
   not milliseconds.
 - On a machine with no temperature sensor to read (a virtual machine, a container, a board
   without a thermal driver) a run with a ceiling is **refused**, not run unprotected
@@ -86,8 +87,8 @@ seconds into a 60 s run of two `sort` workers:
 run ended after 3.552 s: 2 of 2 worker(s) completed
   ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run
 ...
+run: ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run (60.000 s requested)
 verdict: clean
-ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 93.0 C, at or above the ceiling of 90 C, 3.172 s into the run
 ...
 $ echo $?
 7
@@ -103,11 +104,11 @@ $ echo $?
   complete (3) and a check not made (6), because the stop is why they happened. Only a fault
   (5) outranks it: a wrong result found before the stop is still the thing to read first.
   The `verdict:` line is the checks' and says nothing of the stop (a stopped run can be
-  `clean` and exit 7); the line under it does, and so does the exit code.
+  `clean` and exit 7); the `run:` line above it does, and so does the exit code.
 - The console says which sensor, what it read, the ceiling and when (above, twice: when it
-  happened and in the summary). The result files say it in every worker's `termination`
-  (the result schema has no field for a reason to end, so each worker's account of how it
-  ended carries it). The crash journal, when one is open, has an entry at the stop whose
+  happened and in the summary). The result files say it in `ended_by` (result schema 4: the
+  code `temperature_ceiling`, the sensor, the reading, the ceiling and when) and, still, in
+  every worker's `termination`. The crash journal, when one is open, has an entry at the stop whose
   phase is `ceiling 90 C reached: thermal.package 0 (hwmon:coretemp)` and whose temperature
   is the reading:
 
@@ -140,6 +141,15 @@ cannot be held: removing the ceiling from the configuration (or leaving out
 ceiling before the first worker starts is refused the same way (exit 1): the run would end
 at its first tick.
 
+**How often the ceiling looks.** The ceiling reads the rounds the sampler takes, so a run
+with a ceiling takes a round at least every second (`RunOptions::temperature_cadence_ns`):
+`--sample-interval 60s` with `--max-temperature 90` samples every second, and the banner says
+`sampling every 1s, not the 1m asked for`. The result files' `sample_interval_ns` is the
+interval that was kept. Without a ceiling the interval is the one asked for. The controller
+also judges the allowance below on its own tick, not only when a round arrives: if no round
+has come for longer than the allowance, the ceiling is not being enforced and the run is
+stopped as below (`no sampling round was taken`).
+
 **Sensors that go during a run.** A sensor that stops answering is told once on the console
 (`temperature: thermal.core 3 (hwmon:coretemp) can no longer be read: ...`, and again when it
 answers) and the others are still watched. If **no** sensor has answered for 10 s, or if
@@ -154,11 +164,26 @@ and the run is stopped like a crossing, exit code 7, with the reason:
 ceiling; the text says which.) Only the rounds taken while the workers run are watched; the
 round after the last worker is gone is not.
 
+**No fresh load after a stop.** A wrong result is repeated in processes of their own after the
+run (section 4), and those processes are outside the ceiling's watch and the signal handling. A
+run the ceiling or a signal ended therefore does **not** run the isolation: each wrong result
+stays in the report and the result files, the exit code stays 5, and the console says, for each,
+`not isolated: not performed: the run was ended by the temperature ceiling, and a re-run would
+start load the ceiling does not watch` (or `the run was stopped by SIGINT, and a re-run would
+start load nobody asked for`). Repeat the run once the machine is cool.
+The re-runs after a run that ended in the ordinary way are **not under the ceiling either**:
+each is one unit of one workload in one process at a time, limited to 60 s, three rungs for each
+wrong result and 16 results for each worker at most, started after a run that was held under
+the ceiling to its last round. Nothing reads a temperature between them. A machine that is hot
+at the end of a run is therefore not protected during the isolation; cool it first if that
+matters (`docs/journal/37-ceiling-review-fixes.md` has the options for guarding them).
+
 `explore` honours `--max-temperature` in every trial. With no sensor it is refused before the
 first trial (exit 1). A trial in which a sensor reaches the ceiling is stopped as above and
 **fails the search** (exit 3, naming the sensor): a load cut short is not the load the
 candidate was asked to carry, so it has no score, and the machine is hot, so the search does
-not go on to the next candidate.
+not go on to the next candidate. If that trial (or one a signal ended) had already found a
+wrong result, the finding is the outcome: the command says so and exits **5**, not 3 or 130/143.
 
 ### Hangs
 
@@ -215,8 +240,8 @@ $ kill -INT $!         # after 4 s
 [4.050 s] worker 1 (pid 6720): exited with code 0
 run ended after 4.050 s: 2 of 2 worker(s) completed
   stopped by SIGINT
+run: ended by SIGINT, 3.966 s into the run (60.000 s requested)
 verdict: clean
-the run was stopped by SIGINT: its exit code is 130
 result written: out/run.json
 $ loadforge journal j
 journal j: ended cleanly; 3 entries
@@ -229,10 +254,19 @@ interrupt still sees one. When several things apply the first of 5, 7, 4, 130 or
 code: a fault found before the stop (5) and the temperature ceiling (7) outrank it, and so does a
 result file that could not be written (4), which the signal does not tell; it outranks a worker
 that did not complete (3) and a check not made (6), which the stop causes. As for the ceiling, the
-`verdict:` line is the checks' alone (a stopped run can be `clean`), and the line under it, the exit
-code and every worker's `termination` in the result files say the run was cut short.
+`verdict:` line is the checks' alone (a stopped run can be `clean`), and the `run:` line above it,
+the exit code, `ended_by` in the result files and every worker's `termination` say the run was cut
+short. The `run:` line gives the reason and not a code, because the code is settled after it is
+printed (a finding, the ceiling or a result that cannot be written outranks the signal's);
+`echo $?` has the code.
+
+A signal is looked for after every wait of the controller, so one that arrives while the workers
+are still being supervised is the run's even if it interrupted that wait in the tick the last
+worker left in. A signal that arrives in the tick in which the ceiling is crossed is stopped as
+both: the round that closes the load is held against the ceiling at once, and the exit code is 7.
 `explore` stops the trial under way the same way, starts no other, and reports what it measured
-before it, with no worst case; its exit code is the same 130 or 143 (below a finding, 5, and above
+before it, with no worst case; a trial that fails of something else while a signal is pending is
+that failure (exit 3) and the search says the signal was pending too; its exit code is the same 130 or 143 (below a finding, 5, and above
 a trial that did not finish, 6).
 
 What is not caught: a signal before the workers are about to start (while the machine is being
@@ -350,10 +384,17 @@ $ loadforge stress --test sort --duration 2s
 ...
 run ended after 2.238 s: 4 of 4 worker(s) completed
 ...
+run: ended by the deadline (2.000 s requested)
 verdict: clean
 $ echo $?
 0
 ```
+
+The `run:` line says why the run ended and whether it lasted as long as it was asked to (`the
+deadline`, a signal, the temperature ceiling, or every worker having left); the verdict says what
+was checked, and the two are separate statements: a run stopped at 3 s of 60 whose every unit was
+checked is `clean`, and its `run:` line says it was not a run of 60 s. The same two are
+`ended_by` and `verdict` in the result files.
 
 The verdict is one of `clean`, `corrected errors`, `incomplete`, `findings`. A run with a
 verified workload exits 0 only when the verdict is `clean`; a run of unverified (`null`)

@@ -962,7 +962,7 @@ TEST(Run, ATrialThatFailsAfterTheSignalAskedIsTheSignalsNotAFault) {
   lab.runner.fault = [&signalled](const Candidate& c, std::size_t) -> std::optional<TrialError> {
     if (c.id == "a") {
       signalled = true;  // The signal arrives during the trial, and the trial fails of it.
-      return TrialError{TrialFault::kRun, "the trial was stopped by SIGINT"};
+      return TrialError{TrialFault::kRun, "the trial was stopped by SIGINT", true};
     }
     return std::nullopt;
   };
@@ -972,6 +972,33 @@ TEST(Run, ATrialThatFailsAfterTheSignalAskedIsTheSignalsNotAFault) {
   ASSERT_TRUE(result.has_value()) << result.error().detail;
   EXPECT_EQ(result.value().stop_signal, std::optional<int>{2});
   EXPECT_EQ(result.value().trials, 3U) << "two references and the trial that was stopped";
+}
+
+TEST(Run, ATrialThatFailsForItsOwnReasonWhileASignalIsPendingKeepsItsDiagnostic) {
+  Lab lab;
+  lab.script["a"] = {50.0};
+  SearchConfig config = config_for({"a"});
+  bool signalled = false;
+  config.stop_signal = [&signalled]() -> std::optional<int> {
+    return signalled ? std::optional<int>{2} : std::nullopt;
+  };
+  lab.runner.fault = [&signalled](const Candidate& c, std::size_t) -> std::optional<TrialError> {
+    if (c.id == "a") {
+      signalled = true;  // A signal is pending, and the trial failed of something else.
+      return TrialError{TrialFault::kRun, "telemetry stopped during the trial: capacity"};
+    }
+    return std::nullopt;
+  };
+
+  const auto result = explore(lab.runner, config);
+
+  ASSERT_FALSE(result.has_value()) << "a fault the signal did not cause is not the signal's";
+  EXPECT_EQ(result.error().fault, explore::ExploreFault::kTrial);
+  EXPECT_NE(result.error().detail.find("telemetry stopped during the trial: capacity"),
+            std::string::npos)
+      << result.error().detail;
+  EXPECT_NE(result.error().detail.find("signal"), std::string::npos)
+      << "and the signal that was pending is said too: " << result.error().detail;
 }
 
 TEST(Run, ATrialThatFailsWithNoSignalIsAFaultAsEverWhateverTheCallbackSays) {

@@ -207,4 +207,26 @@ Observation TemperatureWatch::observe(std::int64_t round_ns, std::int64_t elapse
   return seen;
 }
 
+// Two times on two clocks, named for what they are.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+std::optional<TemperatureStop> TemperatureWatch::starved(std::int64_t now_ns,
+                                                         std::int64_t elapsed_ns) const {
+  if (now_ns - last_read_ns_ <= blind_after_ns_) {
+    return std::nullopt;
+  }
+  TemperatureStop stop;
+  stop.cause = StopCause::kUnwatched;
+  stop.ceiling_c = ceiling_c_;
+  stop.at_ns = elapsed_ns;
+  // A sensor that answered the last round it was asked in was not what went
+  // wrong: no round came to ask.
+  if (readable() > 0) {
+    stop.detail = "no sampling round was taken";
+  } else {
+    stop.detail = last_reason_;
+  }
+  stop.blind_ns = now_ns - last_read_ns_;
+  return stop;
+}
+
 }  // namespace loadforge::controller

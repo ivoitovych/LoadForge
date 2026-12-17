@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -286,6 +287,33 @@ TEST(TemperatureWatchTest, AReadingThatIsNeitherAGaugeNorAnUnavailableIsNotATemp
   const TemperatureWatch watch(view, 90, kS, 1);
   EXPECT_EQ(watch.readable(), 0U);
   EXPECT_EQ(watch.last_reason(), "the reading is not a temperature");
+}
+
+TEST(TemperatureWatchTest, TheAllowanceIsJudgedOnTheTickAsWellAsOnTheRound) {
+  Board board({celsius("thermal.package", telemetry::Scope::kPackage, 0)});
+  board.round(1 * kS, {telemetry::Gauge{50}});
+  const TemperatureWatch watch(board.timeline, 90, 10 * kS, 1 * kS);
+  EXPECT_FALSE(watch.starved(11 * kS, 11 * kS).has_value())
+      << "exactly the allowance is not past it";
+  const std::optional<TemperatureStop> stop = watch.starved((11 * kS) + 1, 12 * kS);
+  ASSERT_TRUE(stop.has_value());
+  EXPECT_EQ(stop->cause, StopCause::kUnwatched);
+  EXPECT_EQ(stop->ceiling_c, 90);
+  EXPECT_EQ(stop->at_ns, 12 * kS);
+  EXPECT_EQ(stop->blind_ns, (10 * kS) + 1);
+  EXPECT_EQ(stop->detail, "no sampling round was taken") << "the sensor answered; no round asked";
+}
+
+TEST(TemperatureWatchTest, ASensorThatWasGoneWhenTheLastRoundCameGivesItsOwnReason) {
+  Board board({celsius("thermal.package", telemetry::Scope::kPackage, 0)});
+  board.round(1 * kS, {telemetry::Gauge{50}});
+  TemperatureWatch watch(board.timeline, 90, 10 * kS, 1 * kS);
+  board.round(2 * kS, {gone("the driver was unloaded")});
+  EXPECT_FALSE(watch.observe(2 * kS, 2 * kS).stop.has_value());
+  const std::optional<TemperatureStop> stop = watch.starved(12 * kS, 12 * kS);
+  ASSERT_TRUE(stop.has_value());
+  EXPECT_EQ(stop->detail, "the driver was unloaded");
+  EXPECT_EQ(stop->blind_ns, 11 * kS) << "counted from the last reading, not the last round";
 }
 
 TEST(TemperatureStopTest, EveryFieldTakesPartInTheComparison) {

@@ -532,6 +532,21 @@ Node workload_node(const WorkloadResult& workload) {
   return node;
 }
 
+Node ended_by_node(const EndedBy& ended) {
+  Node node = Node::object();
+  node.add("code", text(code_name(ended.code)));
+  node.add("words", Node::text(ended.words));
+  node.add("signal",
+           ended.signal.has_value() ? Node::unsigned_integer(*ended.signal) : Node::null());
+  node.add("forced", Node::boolean(ended.forced));
+  node.add("at_ns", opt_integer(ended.at_ns));
+  node.add("sensor", opt_text(ended.sensor));
+  node.add("celsius", opt_real(ended.celsius));
+  node.add("ceiling_c", opt_integer(ended.ceiling_c));
+  node.add("blind_ns", opt_integer(ended.blind_ns));
+  return node;
+}
+
 Node worker_node(const WorkerResult& worker) {
   Node node = Node::object();
   node.add("slot", Node::unsigned_integer(worker.slot));
@@ -548,6 +563,8 @@ Node to_document(const RunResult& result) {
   root.add("schema_version", Node::unsigned_integer(result.schema_version));
   root.add("mode", text(config::describe(result.mode)));
   root.add("elapsed_ns", Node::integer(result.elapsed_ns));
+  root.add("requested_duration_ns", Node::integer(result.requested_duration_ns));
+  root.add("ended_by", ended_by_node(result.ended_by));
   Node verdict = Node::object();
   verdict.add("code", text(verdict_code(result.verdict)));
   verdict.add("words", text(describe(result.verdict)));

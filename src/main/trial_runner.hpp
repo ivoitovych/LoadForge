@@ -127,6 +127,13 @@ class ControllerTrialRunner final : public explore::TrialRunner {
   /// the exit code this process must end with, at once.
   [[nodiscard]] std::optional<int> worker_exit_code() const noexcept;
 
+  /// Set when a trial that a signal or the temperature ceiling ended had
+  /// already found a wrong result: what it found, in words.
+  /// Such a trial has no score and ends the search, and the finding is the
+  /// outcome (exit 5), not the trial's failure to finish; the command asks
+  /// after the search. The first one is kept: no trial is started after it.
+  [[nodiscard]] const std::optional<std::string>& cut_short_finding() const noexcept;
+
   /// How many trials have been started (a refused candidate is not one).
   [[nodiscard]] std::size_t trials_started() const noexcept;
 
@@ -142,6 +149,11 @@ class ControllerTrialRunner final : public explore::TrialRunner {
       Rig& rig, const statistics::Summarizer& summarizer, const explore::Settle& phase,
       std::int64_t interval_ns);
 
+  /// The trial's failure when a signal or the ceiling ended its run, with what
+  /// it had found kept in `cut_short_finding_`.
+  [[nodiscard]] explore::TrialError cut_short(const controller::RunReport& report,
+                                              const std::string& id);
+
   platform::Syscalls* syscalls_;
   const topology::Snapshot* machine_;
   const workloads::Registry* registry_;
@@ -154,6 +166,7 @@ class ControllerTrialRunner final : public explore::TrialRunner {
   std::vector<std::uint32_t> allowed_cpus_;
   std::ostream discard_{nullptr};
   std::optional<int> worker_exit_code_;
+  std::optional<std::string> cut_short_finding_;
   std::size_t trials_ = 0;
 };
 

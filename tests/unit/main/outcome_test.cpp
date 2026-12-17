@@ -7,14 +7,18 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "controller/isolate.hpp"
 #include "controller/report.hpp"
 #include "controller/rerun.hpp"
 #include "controller/supervision.hpp"
+#include "controller/temperature.hpp"
 #include "unit/controller/consumer_models.hpp"
 #include "unit/controller/machine_tree.hpp"
 
@@ -196,6 +200,67 @@ TEST(FinishRun, ARerunWhoseExecFailedHereMustExitWithItsCodeBeforeAnythingIsRepo
   EXPECT_EQ(reporter.isolations, 0) << "this process is a failed child, not the controller";
 }
 
+// --- a run that was ended early is not followed by fresh load (review of #107, finding 2) ---
+
+controller::TemperatureStop a_stop() {
+  controller::TemperatureStop stop;
+  stop.sensor = "thermal.package 0 (hwmon:coretemp)";
+  stop.celsius = 93.0;
+  stop.ceiling_c = 90;
+  return stop;
+}
+
+TEST(FinishRun, AWrongResultFollowedByTheCeilingIsNotRepeatedAndKeepsItsCode) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  report.temperature_stop = a_stop();
+  EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+            kExitWrongResult);
+  EXPECT_EQ(rerunner.asked, 0) << "no fresh load after the machine reached its ceiling";
+  EXPECT_FALSE(report.workers[0].findings[0].isolation.has_value());
+  EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"), std::string::npos);
+  EXPECT_EQ(reporter.isolations, 1) << "the reporter still says why";
+}
+
+TEST(FinishRun, OnlyAWrongResultIsToldWhyItWasNotRepeated) {
+  const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+  const topology::Snapshot machine = tree.accepted();
+  controller_testing::ModelIsolator isolator;
+  Rerunner rerunner;
+  Counting reporter;
+  controller::RunReport report = one_wrong_result();
+  report.workers[0].findings.push_back(unrun_check());
+  report.temperature_stop = a_stop();
+  EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+            kExitWrongResult);
+  EXPECT_NE(report.workers[0].findings[0].not_isolated.find("temperature ceiling"),
+            std::string::npos);
+  EXPECT_TRUE(report.workers[0].findings[1].not_isolated.empty())
+      << "a check that was not made has nothing to repeat, and says nothing of it here";
+}
+
+TEST(FinishRun, AWrongResultFollowedByASignalIsNotRepeatedAndKeepsItsCode) {
+  for (const int signal : {SIGINT, SIGTERM}) {
+    const controller_testing::MachineTree tree(controller_testing::MachineShape{4, 64, false});
+    const topology::Snapshot machine = tree.accepted();
+    controller_testing::ModelIsolator isolator;
+    Rerunner rerunner;
+    Counting reporter;
+    controller::RunReport report = one_wrong_result();
+    report.stop_signal = signal;
+    report.stop_forced = signal == SIGTERM;  // the second signal killed the workers at once
+    EXPECT_EQ(finish_run(report, a_config(), &machine, isolator, rerunner, 5, reporter),
+              kExitWrongResult);
+    EXPECT_EQ(rerunner.asked, 0) << "an operator who asked the run to stop gets no new load";
+    EXPECT_FALSE(report.workers[0].findings[0].isolation.has_value());
+    EXPECT_NE(report.workers[0].findings[0].not_isolated.find("not performed"), std::string::npos);
+  }
+}
+
 TEST(ToRunResult, OneWorkloadResultPerVerifyingWorkerAndOneWorkerResultPerWorker) {
   controller::RunReport report;
   report.elapsed_ns = 123;
@@ -366,6 +431,149 @@ TEST(ToRunResult, EveryWorkersAccountOfItsEndNamesTheSignalThatStoppedTheRun) {
   EXPECT_EQ(to_run_result(report, a_config()).workers[0].termination,
             "exited with code 0; the run was stopped by SIGINT; a later signal killed the "
             "workers at once");
+}
+
+// ---- why the run ended: schema 4 ----------------------------------------------------------------
+
+TEST(EndedBy, ARunThatReachedItsDeadlineSaysSoAndTheDurationItWasAskedFor) {
+  config::Config config = a_config();
+  config.run.duration = std::chrono::milliseconds{60'000};
+  controller::RunReport report;
+  report.deadline_at_ns = 60'000'000'000;
+  const results::RunResult result = to_run_result(report, config);
+  EXPECT_EQ(result.requested_duration_ns, 60'000'000'000);
+  EXPECT_EQ(result.ended_by.code, results::EndCode::kDeadline);
+  EXPECT_EQ(result.ended_by.words, "the deadline");
+  EXPECT_FALSE(result.ended_by.at_ns.has_value());
+  EXPECT_FALSE(result.ended_by.signal.has_value());
+  EXPECT_FALSE(result.ended_by.forced);
+}
+
+TEST(EndedBy, ASignalIsTheReasonWithItsNumberAndWhenItCame) {
+  controller::RunReport report;
+  report.deadline_at_ns.reset();
+  report.stop_signal = SIGTERM;
+  report.stop_signal_at_ns = 3'200'000'000;
+  results::EndedBy ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kSignal);
+  EXPECT_EQ(ended.signal, std::optional<std::uint32_t>{SIGTERM});
+  EXPECT_EQ(ended.at_ns, std::optional<std::int64_t>{3'200'000'000});
+  EXPECT_EQ(ended.words, "SIGTERM, 3.200 s into the run");
+  report.stop_forced = true;
+  ended = ended_by_of(report);
+  EXPECT_TRUE(ended.forced);
+  EXPECT_EQ(ended.words,
+            "SIGTERM, 3.200 s into the run; a later signal killed the workers at once");
+  report.stop_signal_at_ns.reset();
+  report.elapsed_ns = 4'000'000'000;
+  EXPECT_EQ(ended_by_of(report).at_ns, std::optional<std::int64_t>{4'000'000'000})
+      << "a report that did not record the time of the signal says the end of the run";
+}
+
+TEST(EndedBy, TheCeilingIsTheReasonWithWhatReadWhat) {
+  controller::RunReport report;
+  report.temperature_stop = reached();
+  results::EndedBy ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kTemperatureCeiling);
+  EXPECT_EQ(ended.sensor, std::optional<std::string>{"thermal.package 0 (hwmon:coretemp)"});
+  EXPECT_EQ(ended.celsius, std::optional<double>{91.0});
+  EXPECT_EQ(ended.ceiling_c, std::optional<std::int64_t>{90});
+  EXPECT_EQ(ended.at_ns, std::optional<std::int64_t>{12'345'000'000});
+  EXPECT_FALSE(ended.blind_ns.has_value());
+  EXPECT_EQ(ended.words,
+            "the temperature ceiling: thermal.package 0 (hwmon:coretemp) read 91.0 C, at or above "
+            "the ceiling of 90 C, 12.345 s into the run");
+
+  controller::TemperatureStop blind;
+  blind.cause = controller::StopCause::kUnwatched;
+  blind.ceiling_c = 90;
+  blind.at_ns = 7'000'000'000;
+  blind.blind_ns = 5'000'000'000;
+  blind.detail = "every sensor is gone";
+  report.temperature_stop = blind;
+  ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kTemperatureUnwatched);
+  EXPECT_FALSE(ended.sensor.has_value());
+  EXPECT_FALSE(ended.celsius.has_value());
+  EXPECT_EQ(ended.blind_ns, std::optional<std::int64_t>{5'000'000'000});
+  EXPECT_EQ(ended.ceiling_c, std::optional<std::int64_t>{90});
+}
+
+TEST(EndedBy, ARunWhoseWorkersAllLeftBeforeTheDeadlineSaysSo) {
+  controller::RunReport report;
+  report.elapsed_ns = 3'100'000'000;
+  const results::EndedBy ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kWorkersGone);
+  EXPECT_EQ(ended.at_ns, std::optional<std::int64_t>{3'100'000'000});
+  EXPECT_EQ(ended.words, "every worker had left, 3.100 s into the run");
+}
+
+TEST(EndedBy, WhenSeveralCausesCameTheFirstInTimeIsTheCodeAndTheOthersAreInTheWords) {
+  controller::RunReport report;
+  report.temperature_stop = reached();  // at 12.345 s
+  report.stop_signal = SIGINT;
+  report.stop_signal_at_ns = 14'000'000'000;
+  results::EndedBy ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kTemperatureCeiling);
+  EXPECT_NE(ended.words.find("; then also SIGINT, 14.000 s into the run"), std::string::npos)
+      << ended.words;
+  EXPECT_FALSE(ended.signal.has_value()) << "the members describe the code's cause only";
+
+  report.stop_signal_at_ns = 2'000'000'000;
+  ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kSignal);
+  EXPECT_EQ(ended.words.find("SIGINT, 2.000 s into the run; then also the temperature ceiling: "),
+            0U)
+      << ended.words;
+
+  report.stop_signal_at_ns = 12'345'000'000;
+  EXPECT_EQ(ended_by_of(report).code, results::EndCode::kTemperatureCeiling)
+      << "at the same instant the ceiling, as the exit code ranks it";
+  report.deadline_at_ns = 12'345'000'000;
+  EXPECT_EQ(ended_by_of(report).code, results::EndCode::kTemperatureCeiling);
+
+  report.temperature_stop.reset();
+  report.stop_signal_at_ns = 60'000'000'000;
+  report.deadline_at_ns = 60'000'000'000;
+  EXPECT_EQ(ended_by_of(report).code, results::EndCode::kSignal)
+      << "a signal outranks the deadline";
+  report.deadline_at_ns = 59'000'000'000;
+  ended = ended_by_of(report);
+  EXPECT_EQ(ended.code, results::EndCode::kDeadline);
+  EXPECT_EQ(ended.words, "the deadline; then also SIGINT, 60.000 s into the run");
+}
+
+TEST(EndedBy, TheVerdictAndTheExitCodeAreWhatTheyWereWhateverEndedTheRun) {
+  controller::RunReport report;
+  report.workers = {checked_worker()};
+  const results::RunResult before = to_run_result(report, a_config());
+  report.stop_signal = SIGINT;
+  report.stop_signal_at_ns = 1'000'000'000;
+  EXPECT_EQ(to_run_result(report, a_config()).verdict, before.verdict);
+  EXPECT_EQ(exit_code_for(report, a_config()), 130);
+}
+
+TEST(EndedBy, TheTimesOfTheDeadlineAndTheSignalAreWhatMakeTwoReportsDiffer) {
+  const controller::RunReport first;
+  controller::RunReport second;
+  EXPECT_EQ(first, second);
+  second.stop_signal_at_ns = 1;
+  EXPECT_NE(first, second);
+  second.stop_signal_at_ns.reset();
+  second.deadline_at_ns = 1;
+  EXPECT_NE(first, second);
+}
+
+TEST(EndedBy, OnlyAStopThatCutTheRunShortIsEndedEarly) {
+  controller::RunReport report;
+  EXPECT_FALSE(ended_early(report)) << "workers that all left are no stop to explain";
+  report.deadline_at_ns = 1;
+  EXPECT_FALSE(ended_early(report));
+  report.stop_signal = SIGINT;
+  EXPECT_TRUE(ended_early(report));
+  report.stop_signal.reset();
+  report.temperature_stop = reached();
+  EXPECT_TRUE(ended_early(report));
 }
 
 TEST(ExitCodeComposed, AFaultOutranksAWorkerThatDidNotCompleteAndAnIncompleteVerdict) {

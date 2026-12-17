@@ -214,7 +214,8 @@ void expect_a_run_that_reported(RunningBinary& run, std::optional<int> status,
   EXPECT_TRUE(contains(console, name + " received: stop requested")) << console;
   EXPECT_TRUE(contains(console, "run ended after")) << "the console report: " << console;
   EXPECT_TRUE(contains(console, "stopped by " + name)) << console;
-  EXPECT_TRUE(contains(console, "its exit code is " + std::to_string(code))) << console;
+  EXPECT_TRUE(contains(console, "run: ended by " + name + ", ")) << console;
+  EXPECT_FALSE(contains(console, "its exit code is")) << "the console names no code: " << console;
   EXPECT_TRUE(contains(console, "result written: ")) << console;
   EXPECT_FALSE(contains(console, "ended abnormally")) << console;
 
@@ -225,6 +226,7 @@ void expect_a_run_that_reported(RunningBinary& run, std::optional<int> status,
   ASSERT_EQ(written.size(), 1U) << "one result file";
   EXPECT_TRUE(contains(slurp(written.front()), "the run was stopped by " + name))
       << "and it says why the run is short";
+  EXPECT_TRUE(contains(slurp(written.front()), "\"code\": \"signal\"")) << "once for the run";
 
   const std::string replayed = run_and_capture({LOADFORGE_BINARY, "journal", run.journal()});
   EXPECT_TRUE(contains(replayed, "ended cleanly")) << replayed;

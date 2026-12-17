@@ -94,11 +94,13 @@ TEST_F(StressSignal, SigintStopsTheRunWhichIsReportedWrittenAndJournalledAndExit
   EXPECT_TRUE(raised);
   EXPECT_TRUE(contains(out.str(), "SIGINT received: stop requested")) << out.str();
   EXPECT_TRUE(contains(out.str(), "  stopped by SIGINT\n")) << "the console report: " << out.str();
-  EXPECT_TRUE(contains(out.str(), "the run was stopped by SIGINT: its exit code is 130"))
-      << out.str();
+  EXPECT_TRUE(contains(out.str(), "run: ended by SIGINT, ")) << out.str();
+  EXPECT_FALSE(contains(out.str(), "its exit code is")) << "the code is the process's to give";
   ASSERT_FALSE(sink.stored.empty()) << "the result file is written for a run that was stopped";
   EXPECT_TRUE(contains(sink.stored.front().second, "the run was stopped by SIGINT"))
       << "and says so";
+  EXPECT_TRUE(contains(sink.stored.front().second, "\"code\": \"signal\""))
+      << "and names the reason once for the run";
   const auto shown = read_journal(files, files, "run.lfj");
   ASSERT_TRUE(shown.has_value()) << shown.error();
   EXPECT_EQ(shown.value().ending, journal::Ending::kTerminated) << "a clean end";
@@ -112,7 +114,7 @@ TEST_F(StressSignal, SigtermStopsItTooAndExits143) {
   EXPECT_EQ(run(), 143);
 
   EXPECT_TRUE(contains(out.str(), "SIGTERM received: stop requested")) << out.str();
-  EXPECT_TRUE(contains(out.str(), "its exit code is 143")) << out.str();
+  EXPECT_TRUE(contains(out.str(), "run: ended by SIGTERM, ")) << out.str();
 }
 
 TEST_F(StressSignal, AResultThatCannotBeWrittenOutranksTheSignalsCode) {
@@ -122,6 +124,9 @@ TEST_F(StressSignal, AResultThatCannotBeWrittenOutranksTheSignalsCode) {
   EXPECT_EQ(run(), 4);
 
   EXPECT_TRUE(contains(err.str(), "loadforge: cannot write the result: ")) << err.str();
+  EXPECT_FALSE(contains(out.str(), "its exit code is 130"))
+      << "the console must not name a code the process does not exit with: " << out.str();
+  EXPECT_TRUE(contains(out.str(), "run: ended by SIGINT, ")) << "it still says why";
 }
 
 TEST_F(StressSignal, ARunNobodyInterruptsIsUnchangedAndLeavesTheSignalsAsItFoundThem) {

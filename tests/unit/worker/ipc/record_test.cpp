@@ -599,6 +599,27 @@ TEST(RecordSourceTest, TheWriterDyingMidFrameIsTruncationAndTheEndIsStillReached
   EXPECT_TRUE(source.at_end());
 }
 
+TEST(RecordSourceTest, ATruncationFaultIsFinalAndEveryLaterDrainReportsIt) {
+  FakeSyscalls syscalls;
+  const PipeEnds pipe = pipe_of(syscalls);
+  RecordSource source(syscalls, pipe.read_fd);
+  const std::vector<std::byte> frame = frame_of(1, "never finished");
+  syscalls.deliver_to_pipe(pipe.read_fd,
+                           text_of(std::vector<std::byte>(frame.begin(), frame.begin() + 10)));
+  ASSERT_TRUE(syscalls.close(pipe.write_fd).has_value());
+  ASSERT_TRUE(source.drain().has_value());
+  auto first = source.drain();
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(first.value().fault.has_value());
+  const int reads_before = syscalls.read_count();
+  auto second = source.drain();
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(second.value().end_of_stream);
+  ASSERT_TRUE(second.value().fault.has_value()) << "the fault is final, as a corrupt frame's is";
+  EXPECT_EQ(second.value(), first.value());
+  EXPECT_EQ(syscalls.read_count(), reads_before);
+}
+
 TEST(RecordSourceTest, ACorruptFrameIsReportedWithTheRecordsBeforeItInTheSameRead) {
   // The records that came whole before the corruption in one read are handed
   // back with the fault: they are evidence, and dropping them hid findings.

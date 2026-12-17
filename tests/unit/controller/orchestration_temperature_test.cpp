@@ -75,7 +75,11 @@ class Plant final : public Reporter {
   void run_finished(const RunReport& report) override { reports.push_back(report); }
   void isolation_finished(const RunReport& /*report*/) override {}
 
-  void leave() const {
+  void leave() {
+    if (left) {
+      return;  // A crossing in the tick of the deadline asks twice; the workers leave once.
+    }
+    left = true;
     for (const int fd : {kRecordWrite0, kControlRead0, kRecordWrite1, kControlRead1}) {
       syscalls->worker_releases_end(fd);
     }
@@ -97,6 +101,7 @@ class Plant final : public Reporter {
   std::vector<std::int64_t> elapsed;
   std::vector<RunReport> reports;
   std::size_t stop_frames = 0;
+  bool left = false;
 };
 
 telemetry::Metric celsius(std::string name, telemetry::Scope scope, std::uint32_t index) {
@@ -270,6 +275,102 @@ TEST(OrchestrationTemperatureTest, OfSeveralSensorsTheOneThatCrossesIsNamedAndTh
   EXPECT_EQ(result.value().temperature_stop->celsius, 90.25);
   EXPECT_EQ(run.reporter.plans[0].limits[1].note,
             "stops the run at 85 C; watching thermal.package 0, thermal.core x2");
+}
+
+// --- a sampling interval longer than the ceiling can bear (review of #107, finding 1) -------
+
+TEST(OrchestrationTemperatureTest, ALongSampleIntervalDoesNotBlindTheCeilingToACrossing) {
+  Heated run(kPackage, then(repeated(1, {reads(45)}), repeated(1, {reads(95)})));
+  run.options.sample_interval_ns = 60'000 * kMs;  // `--sample-interval 60s`
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  const TemperatureStop& stop = *result.value().temperature_stop;
+  EXPECT_EQ(stop.cause, StopCause::kReached);
+  EXPECT_EQ(stop.celsius, 95.0);
+  EXPECT_LT(stop.at_ns, 3000 * kMs) << "seen well before the deadline at 5 s";
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
+}
+
+TEST(OrchestrationTemperatureTest, ALongSampleIntervalDoesNotHideTheLossOfEverySensor) {
+  Heated run(kPackage, then(repeated(1, {reads(60)}), repeated(1, {gone()})));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_blind_after_ns = 50 * kMs;
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  EXPECT_EQ(result.value().temperature_stop->cause, StopCause::kUnwatched);
+  EXPECT_LT(result.value().temperature_stop->at_ns, 3000 * kMs)
+      << "seen well before the deadline at 5 s";
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
+}
+
+TEST(OrchestrationTemperatureTest,
+     WithACeilingNoRoundIsLongerApartThanTheCadenceAndTheBannerSaysSo) {
+  Heated run(kPackage, repeated(1, {reads(45)}));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_cadence_ns = 100 * kMs;
+  run.config.run.duration = core::Duration{600};
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  EXPECT_EQ(result.value().sampling.interval_ns, 100 * kMs);
+  EXPECT_GE(result.value().sampling.rounds, 5U) << "a round every 100 ms over 600 ms, not two";
+  ASSERT_EQ(run.reporter.plans.size(), 1U);
+  EXPECT_EQ(run.reporter.plans[0].limits[1].note,
+            "stops the run at 85 C; watching thermal.package 0; sampling every 100ms, not the "
+            "1m asked for");
+}
+
+TEST(OrchestrationTemperatureTest, AnIntervalShorterThanTheCadenceOrNoCeilingIsKeptAsAsked) {
+  {
+    Heated run(kPackage, repeated(1, {reads(45)}));
+    run.config.run.duration = core::Duration{100};
+    auto result = run.go();
+    ASSERT_TRUE(result.has_value()) << describe(result.error());
+    EXPECT_EQ(result.value().sampling.interval_ns, 30 * kMs);
+    EXPECT_EQ(run.reporter.plans[0].limits[1].note,
+              "stops the run at 85 C; watching thermal.package 0");
+  }
+  {
+    Heated run(kPackage, repeated(1, {reads(45)}));
+    run.config.limits.max_temperature_c.reset();
+    run.options.sample_interval_ns = 60'000 * kMs;
+    run.config.run.duration = core::Duration{100};
+    auto result = run.go();
+    ASSERT_TRUE(result.has_value()) << describe(result.error());
+    EXPECT_EQ(result.value().sampling.interval_ns, 60'000 * kMs) << "no ceiling, no cap";
+  }
+}
+
+TEST(OrchestrationTemperatureTest, TheIntervalTheTimelineIsSizedForIsTheOneThatIsKept) {
+  RunOptions options;
+  options.sample_interval_ns = 60'000 * kMs;
+  config::Config config;
+  EXPECT_EQ(sampling_interval_ns(options, config), 60'000 * kMs);
+  config.limits.max_temperature_c = 80;
+  EXPECT_EQ(sampling_interval_ns(options, config), 1'000 * kMs);
+  options.sample_interval_ns = 250 * kMs;
+  EXPECT_EQ(sampling_interval_ns(options, config), 250 * kMs);
+  options.temperature_cadence_ns = 250 * kMs;
+  EXPECT_EQ(sampling_interval_ns(options, config), 250 * kMs);
+}
+
+TEST(OrchestrationTemperatureTest, RoundsThatDoNotComeEndTheRunAsUnwatchedOnTheTick) {
+  // The cap lifted (as a caller that does not use the cadence would have it), a long
+  // interval and sensors that answer: no round comes, and the allowance runs out.
+  Heated run(kPackage, repeated(1, {reads(45)}));
+  run.options.sample_interval_ns = 60'000 * kMs;
+  run.options.temperature_cadence_ns = 60'000 * kMs;
+  run.options.temperature_blind_after_ns = 300 * kMs;
+  auto result = run.go();
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  ASSERT_TRUE(result.value().temperature_stop.has_value());
+  const TemperatureStop& stop = *result.value().temperature_stop;
+  EXPECT_EQ(stop.cause, StopCause::kUnwatched);
+  EXPECT_EQ(stop.detail, "no sampling round was taken");
+  EXPECT_GT(stop.blind_ns, 300 * kMs);
+  EXPECT_LT(stop.at_ns, 1000 * kMs);
+  EXPECT_FALSE(run.reporter.told("deadline reached"));
 }
 
 // --- a source that drops out mid-run, and no sensor at all -------------------------------
@@ -505,6 +606,10 @@ TEST(OrchestrationTemperatureTest, TheNewOptionsAndTheReportsStopTakePartInTheCo
   p.temperature_blind_after_ns = 1;
   EXPECT_NE(o, p);
   EXPECT_EQ(o.temperature_blind_after_ns, 10'000'000'000);
+  p = o;
+  p.temperature_cadence_ns = 1;
+  EXPECT_NE(o, p);
+  EXPECT_EQ(o.temperature_cadence_ns, 1'000'000'000);
   p = o;
   p.replacement_allowance_ns = 1;
   EXPECT_NE(o, p);

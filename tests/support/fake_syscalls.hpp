@@ -1052,6 +1052,9 @@ class FakeSyscalls final : public platform::Syscalls {
   void on_poll(std::function<void(int)> hook) { poll_hook_ = std::move(hook); }
   /// Fail only the Nth poll (1-based): a loop's later poll, or the one after it.
   void fail_poll_on(int nth, int error) { poll_failure_at_ = std::pair{nth, error}; }
+  /// The next poll of exactly `fds` descriptors is interrupted by a signal: as
+  /// RealSyscalls::poll_readable answers EINTR, with nothing ready, whatever is.
+  void interrupt_next_poll_of(std::size_t fds) { interrupt_poll_of_ = fds; }
   /// Fail the close of one pipe end and no other.
   void fail_close_of(int fd, int error) { close_errors_[fd] = error; }
 
@@ -1170,6 +1173,10 @@ class FakeSyscalls final : public platform::Syscalls {
     if (poll_failure_at_.has_value() && poll_failure_at_->first == poll_count_) {
       return platform::SyscallError{poll_failure_at_->second, "poll",
                                     std::to_string(fds.size()) + " descriptors"};
+    }
+    if (interrupt_poll_of_.has_value() && *interrupt_poll_of_ == fds.size()) {
+      interrupt_poll_of_.reset();
+      return std::vector<platform::Readiness>(fds.size());
     }
     std::vector<platform::Readiness> readiness;
     readiness.reserve(fds.size());
@@ -1487,6 +1494,7 @@ class FakeSyscalls final : public platform::Syscalls {
   int pipes_created_ = 0;
   std::optional<std::pair<int, int>> pipe_failure_at_;
   std::optional<std::pair<int, int>> poll_failure_at_;
+  std::optional<std::size_t> interrupt_poll_of_;
   int poll_error_ = 0;
   int persistent_write_error_ = 0;
   int write_count_ = 0;

@@ -3,20 +3,128 @@
 
 #include <algorithm>
 #include <functional>
+#include <iomanip>
+#include <sstream>
+#include <string>
 #include <utility>
 
 #include "config/config.hpp"
 #include "controller/report.hpp"
 #include "controller/results/aggregate.hpp"
 #include "controller/results/result.hpp"
+#include "controller/stop_signals.hpp"
+#include "controller/temperature.hpp"
+#include "verification/record.hpp"
 
 namespace loadforge::cli {
+
+namespace {
+
+constexpr std::int64_t kNanosecondsPerMillisecond = 1'000'000;
+
+std::string seconds_into_the_run(std::int64_t nanoseconds) {
+  std::ostringstream text;
+  text << std::fixed << std::setprecision(3) << static_cast<double>(nanoseconds) / 1e9
+       << " s into the run";
+  return text.str();
+}
+
+/// How the signal and the deadline read in the words of a run; the ceiling's
+/// own sentence is controller::describe(TemperatureStop).
+std::string signal_words(const controller::RunReport& report) {
+  std::string text{controller::signal_name(report.stop_signal.value_or(0))};
+  if (report.stop_signal_at_ns.has_value()) {
+    text += ", ";
+    text += seconds_into_the_run(*report.stop_signal_at_ns);
+  }
+  if (report.stop_forced) {
+    text += "; a later signal killed the workers at once";
+  }
+  return text;
+}
+
+std::string ceiling_words(const controller::TemperatureStop& stop) {
+  std::string text = "the temperature ceiling: ";
+  text += controller::describe(stop);
+  return text;
+}
+
+/// The cause that came first, by when it was seen. A tie goes to the cause the
+/// exit code ranks higher: the ceiling, then the signal, then the deadline.
+results::EndCode first_cause(const controller::RunReport& report) {
+  results::EndCode code = results::EndCode::kWorkersGone;
+  std::int64_t first = 0;
+  const auto consider = [&](results::EndCode candidate, std::int64_t at_ns) {
+    if (code == results::EndCode::kWorkersGone || at_ns < first) {
+      code = candidate;
+      first = at_ns;
+    }
+  };
+  if (report.temperature_stop.has_value()) {
+    const controller::TemperatureStop& stop = *report.temperature_stop;
+    consider(stop.cause == controller::StopCause::kReached
+                 ? results::EndCode::kTemperatureCeiling
+                 : results::EndCode::kTemperatureUnwatched,
+             stop.at_ns);
+  }
+  if (report.stop_signal.has_value()) {
+    consider(results::EndCode::kSignal, report.stop_signal_at_ns.value_or(report.elapsed_ns));
+  }
+  if (report.deadline_at_ns.has_value()) {
+    consider(results::EndCode::kDeadline, *report.deadline_at_ns);
+  }
+  return code;
+}
+
+}  // namespace
+
+results::EndedBy ended_by_of(const controller::RunReport& report) {
+  results::EndedBy ended;
+  ended.code = first_cause(report);
+  ended.forced = report.stop_forced;
+  // What followed the first cause is told in the words and in nothing else.
+  std::string later;
+  if (report.temperature_stop.has_value()) {
+    const controller::TemperatureStop& stop = *report.temperature_stop;
+    if (ended.code == results::EndCode::kTemperatureCeiling) {
+      ended.sensor = stop.sensor;
+      ended.celsius = stop.celsius;
+    } else if (ended.code == results::EndCode::kTemperatureUnwatched) {
+      ended.blind_ns = stop.blind_ns;
+    } else {
+      later += "; then also ";
+      later += ceiling_words(stop);
+    }
+    if (ended.code == results::EndCode::kTemperatureCeiling ||
+        ended.code == results::EndCode::kTemperatureUnwatched) {
+      ended.at_ns = stop.at_ns;
+      ended.ceiling_c = stop.ceiling_c;
+      ended.words = ceiling_words(stop);
+    }
+  }
+  if (ended.code == results::EndCode::kSignal) {
+    ended.signal = static_cast<std::uint32_t>(report.stop_signal.value_or(0));
+    ended.at_ns = report.stop_signal_at_ns.value_or(report.elapsed_ns);
+    ended.words = signal_words(report);
+  } else if (report.stop_signal.has_value()) {
+    later += "; then also ";
+    later += signal_words(report);
+  }
+  if (ended.code == results::EndCode::kWorkersGone) {
+    ended.at_ns = report.elapsed_ns;
+    ended.words = "every worker had left, " + seconds_into_the_run(report.elapsed_ns);
+  }
+  ended.words += later;
+  return ended;
+}
 
 results::RunResult to_run_result(const controller::RunReport& report,
                                  const config::Config& config) {
   results::RunResult result;
   result.mode = config.run.mode;
   result.elapsed_ns = report.elapsed_ns;
+  result.requested_duration_ns = config.run.duration.count() * kNanosecondsPerMillisecond;
+  result.ended_by = ended_by_of(report);
   for (const controller::WorkerReport& worker : report.workers) {
     results::WorkerResult entry;
     entry.slot = worker.slot;
@@ -98,11 +206,43 @@ int exit_code_for(const controller::RunReport& report, const config::Config& con
                        report.temperature_stop.has_value(), report.stop_signal.value_or(0));
 }
 
+bool ended_early(const controller::RunReport& report) noexcept {
+  return report.temperature_stop.has_value() || report.stop_signal.has_value();
+}
+
+void skip_isolation(controller::RunReport& report) {
+  std::string reason = "not performed: ";
+  if (report.temperature_stop.has_value()) {
+    reason +=
+        "the run was ended by the temperature ceiling, and a re-run would start load the "
+        "ceiling does not watch";
+  } else {
+    const std::string how = controller::describe_stop_signal(report);
+    reason += "the run was ";
+    reason += how;
+    reason += ", and a re-run would start load nobody asked for";
+  }
+  for (controller::WorkerReport& worker : report.workers) {
+    for (controller::FindingReport& finding : worker.findings) {
+      if (verification::is_wrong_result(finding.record)) {
+        finding.not_isolated = reason;
+      }
+    }
+  }
+}
+
 int after_isolation(controller::RunReport& report, const topology::Snapshot* machine,
                     verification::Isolator& isolator, controller::ChildAwareRerunner& rerunner,
                     std::size_t limit, controller::Reporter& reporter,
                     const std::function<int()>& conclude) {
-  if (controller::wrong_result_count(report) != 0) {
+  if (controller::wrong_result_count(report) != 0 && ended_early(report)) {
+    // The re-runs start fresh load, in processes the controller's watch of the
+    // temperature and its handling of a signal do not reach: after a run the
+    // ceiling ended, or that an operator asked to stop, that is load nobody
+    // asked for. The findings stay as they are, with the reason.
+    skip_isolation(report);
+    reporter.isolation_finished(report);
+  } else if (controller::wrong_result_count(report) != 0) {
     const controller::IsolationSummary isolated =
         controller::isolate_findings(report, machine, isolator, rerunner, limit);
     if (isolated.child_exit_code.has_value()) {

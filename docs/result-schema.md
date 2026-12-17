@@ -1,7 +1,7 @@
 # The result schema
 
 **Written:** 2026-10-20 12:58 UTC
-**Schema version:** 3
+**Schema version:** 4
 **Provided by:** `src/controller/results/` (the tree), `src/reporters/json/` (`run.json`),
 `src/reporters/csv/` (the CSV table). Specified by `docs/PLAN.md` F12 and
 `docs/IMPLEMENTATION.md` M3.
@@ -22,7 +22,9 @@ version would compare two runs that are not alike.
 Version 1 is the first. Version 2 is the M3 corrections. Version 3 (M2 contract corrections):
 a provenance carries `physical_package`, `decomposition` and `footprint_bytes`;
 `physical_core` is the core's id within its package; and a workload carries `memory_lock`
-(below).
+(below). Version 4: a result carries `requested_duration_ns` and `ended_by`, the reason the run
+ended, beside the verdict and not in it (`ended_by` below); nothing that version 3 holds changed.
+A reader written for 3 refuses a 4, as it should: the new members are not ones it knows to read.
 
 ## Absence
 
@@ -50,6 +52,9 @@ that can be that large (a buffer address, a seed, a counter) should be read as i
 schema_version            unsigned
 mode                      "benchmark" | "stress" | "explore"
 elapsed_ns                signed
+requested_duration_ns     signed          what the run was asked for (`run.duration`)
+ended_by                  { code, words, signal, forced, at_ns, sensor, celsius, ceiling_c, blind_ns }
+                            (below)
 verdict                   { code, words }
                             code:  "clean" | "corrected_errors" | "incomplete" | "findings"
                             words: "clean" | "corrected errors" | "incomplete" | "findings"
@@ -61,6 +66,34 @@ workers                   [ worker ]
 observers                 { sample_interval_ns, journal_flush_interval_ns | null,
                             controller_overhead | null }
 ```
+
+### ended_by
+
+Why the run ended, as `verdict` is what was checked: a run stopped at 3 s of 60 whose every unit
+was checked and right is `clean`, and `ended_by` says it was not a run of 60 s. The two are never
+merged, and `ended_by` changes nothing in the verdict or in the exit code.
+
+```text
+code    "deadline" | "signal" | "temperature_ceiling" | "temperature_unwatched" | "workers_gone"
+words   the sentence the console prints after "run: ended by"; it names the causes that followed
+          the first one too
+signal      unsigned | null   the number, when code is "signal"
+forced      bool              a second signal killed the workers at once
+at_ns       signed | null     when the cause was seen, into the run; null for "deadline"
+sensor      string | null     "temperature_ceiling": the sensor, with its provider
+celsius     number | null     "temperature_ceiling": what it read
+ceiling_c   signed | null     the two temperature codes: the ceiling
+blind_ns    signed | null     "temperature_unwatched": for how long no sensor was read
+```
+
+`deadline`: the run lasted what it was asked to. `signal`: SIGINT or SIGTERM. `temperature_ceiling`:
+a sensor read at or above `limits.max_temperature_c`. `temperature_unwatched`: no sensor could be
+read for so long that the ceiling could not be enforced. `workers_gone`: every worker left before
+the deadline and nothing asked for a stop (a worker that exited early, or was killed). When several
+causes occurred, `code` is the one seen first (at the same instant the ceiling, then the signal,
+then the deadline) and the later ones are in `words` only. The members that do not describe the
+`code` are null (`forced` is false). In the CSV they are the rows `ended_by.code`, `ended_by.words`
+and so on, like any other member.
 
 ### fingerprint (F12)
 
@@ -173,7 +206,7 @@ VerificationNotPerformed       what  why  blocks_compared
 
 ### worker
 
-`{ slot, fate, cpu | null, termination }`; `fate` is `controller::describe(WorkerFate)`. `termination` is the controller's account of how the worker ended. When the temperature ceiling ended the run, every worker's ends with "; the run was ended by the temperature ceiling: <sensor> read <x> C, at or above the ceiling of <n> C, <t> s into the run": the schema has no run-level field for why a run ended (`docs/journal/34a-temperature-ceiling.md` D8). A run a signal stopped says the same in the same place: "; the run was stopped by SIGINT" (or SIGTERM), and "; a later signal killed the workers at once" when it did (`docs/journal/34b-graceful-stop.md`).
+`{ slot, fate, cpu | null, termination }`; `fate` is `controller::describe(WorkerFate)`. `termination` is the controller's account of how the worker ended. When the temperature ceiling ended the run, every worker's ends with "; the run was ended by the temperature ceiling: <sensor> read <x> C, at or above the ceiling of <n> C, <t> s into the run": from version 4 `ended_by` is the run-level account and this text is kept beside it for the readers of version 3's files (`docs/journal/34a-temperature-ceiling.md` D8, answered by `docs/journal/39-ended-by.md`). A run a signal stopped says the same in the same place: "; the run was stopped by SIGINT" (or SIGTERM), and "; a later signal killed the workers at once" when it did (`docs/journal/34b-graceful-stop.md`).
 
 ## JSON (`run.json`)
 

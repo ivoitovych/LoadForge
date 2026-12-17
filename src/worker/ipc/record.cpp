@@ -243,6 +243,9 @@ core::Result<Drained, ChannelError> RecordSource::drain() {
   Drained drained;
   if (ended_) {
     drained.end_of_stream = true;
+    if (reader_.faulted()) {
+      drained.fault = reader_.finish().error();  // A fault is final, the truncation too.
+    }
     return drained;
   }
   if (reader_.faulted()) {

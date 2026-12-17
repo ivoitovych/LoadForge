@@ -128,7 +128,7 @@ were right, not that the memory reported no errors.
 ## 3. How the readings become numbers
 
 The controller's sampler reads every source once per **round**, every
-`--sample-interval` (1 s by default), stamps the round with one reading of
+`--sample-interval` (1 s by default; with a temperature ceiling, at most 1 s: `docs/safety.md` §2), stamps the round with one reading of
 `CLOCK_MONOTONIC` and appends it to a bounded timeline. The workers' heartbeats use
 the same clock. The sampler's own cost is reported in the run summary:
 

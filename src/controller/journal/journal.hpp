@@ -83,7 +83,9 @@ inline constexpr std::size_t kMaxLabelBytes = 64;
 ///   kNotEmpty  a writer was opened on storage that already holds a journal:
 ///              a journal is written by one run, never continued by another.
 ///   kClosed    the writer was closed.
-enum class JournalFault : std::uint8_t { kStorage, kTooLarge, kNotEmpty, kClosed };
+///   kInvalid   an entry holds a value the format cannot carry back: a negative
+///              elapsed_ns, which the reader refuses.
+enum class JournalFault : std::uint8_t { kStorage, kTooLarge, kNotEmpty, kClosed, kInvalid };
 
 [[nodiscard]] constexpr std::string_view describe(JournalFault fault) noexcept {
   switch (fault) {
@@ -95,6 +97,8 @@ enum class JournalFault : std::uint8_t { kStorage, kTooLarge, kNotEmpty, kClosed
       return "journal already written";
     case JournalFault::kClosed:
       return "journal closed";
+    case JournalFault::kInvalid:
+      return "entry invalid";
   }
   return "unrecognised journal fault";
 }

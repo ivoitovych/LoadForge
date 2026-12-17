@@ -326,9 +326,10 @@ TEST(TemperatureSupervision, TheCommandEndsWithItsOwnExitCodeAndSaysWhereItWrote
                       "95.0 C"),
             std::string::npos)
       << "the run's own summary";
-  EXPECT_NE(text.find("\nended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read "
-                      "95.0 C"),
-            std::string::npos)
+  EXPECT_NE(
+      text.find("\nrun: ended by the temperature ceiling: thermal.package 0 (hwmon:coretemp) read "
+                "95.0 C"),
+      std::string::npos)
       << "and the result's";
 
   // Every worker was a child of this process: none is left, and no wait finds one.
@@ -342,7 +343,9 @@ TEST(TemperatureSupervision, TheCommandEndsWithItsOwnExitCodeAndSaysWhereItWrote
                       "(hwmon:coretemp) read 95.0 C, at or above the ceiling of 90 C"),
             std::string::npos)
       << json;
-  EXPECT_NE(slurp(out_dir / "run.csv").find("temperature ceiling"), std::string::npos);
+  EXPECT_NE(json.find("\"code\": \"temperature_ceiling\""), std::string::npos) << json;
+  EXPECT_NE(slurp(out_dir / "run.csv").find("ended_by.code,temperature_ceiling"),
+            std::string::npos);
 
   // And the journal, replayed as the next start would: which sensor, what it read,
   // the ceiling, and when.
