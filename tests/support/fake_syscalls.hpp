@@ -226,6 +226,10 @@ class FakeSyscalls final : public platform::Syscalls {
     perf_open_errors_[{type, config}] = error;
   }
   void fail_every_perf_open(int error) { perf_open_error_all_ = error; }
+  /// Number the next performance counters from this descriptor on. The kernel
+  /// hands out the lowest number free, which is 0 in a process started with
+  /// its standard input closed.
+  void number_perf_events_from(int fd) { next_perf_fd_ = fd; }
   /// The reads of this event, in order; the last one is repeated once the
   /// script runs out, which is how a counter that has stopped moving reads.
   void script_perf_reads(std::uint32_t type, std::uint64_t config, std::vector<PerfStep> steps) {

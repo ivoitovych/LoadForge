@@ -424,6 +424,26 @@ TEST_F(FrequencyTest, ACounterThatWrapsMidSampleAdvancesByWhatItRanNotByAHugeSte
   EXPECT_DOUBLE_EQ(*share, 0.5);
 }
 
+TEST(StatLineTest, ABadTickCountIsNamedByItsPlaceInTheLine) {
+  const std::pair<const char*, const char*> cases[] = {
+      {"cpu  x 2 3 4\n", "field 1 is not a tick count: \"x\""},
+      {"cpu  1 2 x 4\n", "field 3 is not a tick count: \"x\""},
+      {"cpu  1 2 3 4 5 6 7 8 9 10 abc\n", "field 11 is not a tick count: \"abc\""},
+  };
+  for (const auto& [text, detail] : cases) {
+    SCOPED_TRACE(text);
+    MemFs one;
+    one.load(fixtures::fixture("sysfs/frequency/absent"));
+    one.set(kStat, text);
+    platform::FileSystem one_files(one);
+    FrequencySource probing(one_files);
+    const std::vector<MetricStatus> statuses = probing.probe();
+    ASSERT_EQ(statuses.size(), 6U);
+    ASSERT_TRUE(statuses[4].unavailable.has_value());
+    EXPECT_EQ(statuses[4].unavailable->detail, detail);
+  }
+}
+
 TEST(UtilisationTest, TheShareOfTheIntervalTheCpusWereBusy) {
   EXPECT_DOUBLE_EQ(utilisation({100, 400}, {150, 500}).value(), 0.5);
   EXPECT_DOUBLE_EQ(utilisation({100, 400}, {100, 500}).value(), 0.0) << "all of it idle";
@@ -441,6 +461,8 @@ TEST(UtilisationTest, AWrapIsAdvancedAndAStepBackIsNotAWrap) {
 TEST(UtilisationTest, AnIntervalThatCannotBeToldIsNothingNeverANumber) {
   EXPECT_FALSE(utilisation({10, 100}, {10, 100}).has_value()) << "the clock did not tick";
   EXPECT_FALSE(utilisation({10, 100}, {200, 150}).has_value()) << "more busy than the total";
+  EXPECT_FALSE(utilisation({0, 1000}, {kTop / 2 + 1U, 1000}).has_value())
+      << "busy more than half the range, and more than the total";
 }
 
 TEST(UtilisationTest, TheLargestAdvanceIsTheOneBelowHalfTheRange) {
