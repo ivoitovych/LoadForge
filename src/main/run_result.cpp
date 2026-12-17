@@ -161,7 +161,8 @@ std::string summary_text(const results::RunResult& result, const controller::Run
          << " series; sampling took " << seconds(sampling.cost_ns);
     if (result.observers.controller_overhead.has_value()) {
       text << " (" << std::fixed << std::setprecision(4)
-           << *result.observers.controller_overhead * 100.0 << " % of one CPU)";
+           << *result.observers.controller_overhead * 100.0
+           << " % of the run, wall time: no more than its CPU share)";
     }
     text << "\n" << slow_source_lines(costs, sampling.interval_ns);
   }
@@ -232,9 +233,10 @@ core::Result<results::RunResult, std::string> assemble_result(const ResultInputs
   }
   result.observers.sample_interval_ns = report.sampling.interval_ns;
   if (report.sampling.enabled && report.elapsed_ns > 0) {
-    // Wall time spent in rounds over the run's: an upper bound on the share of
-    // one CPU the observer took, since a round that waits on a file is not
-    // running.
+    // Wall time spent in rounds over the run's: a bound above the share of one
+    // CPU the observer took, and not that share. A round that waits on a device
+    // is not running: one NVMe temperature that answers twice a second made it
+    // 99 % with 0.2 ms of CPU a round (docs/journal/38-telemetry-round-cost.md).
     const auto spent = static_cast<double>(report.sampling.cost_ns);
     const auto elapsed = static_cast<double>(report.elapsed_ns);
     result.observers.controller_overhead = std::clamp(spent / elapsed, 0.0, 1.0);

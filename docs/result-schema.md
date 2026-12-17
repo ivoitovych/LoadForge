@@ -62,6 +62,11 @@ observers                 { sample_interval_ns, journal_flush_interval_ns | null
                             controller_overhead | null }
 ```
 
+`controller_overhead` is the wall time the sampling rounds took over the run's, 0 to 1. It is a bound
+above the share of one CPU the sampling used, and not that share: a round that waits on a device (a
+temperature file the device answers twice a second) counts for the whole wait and uses almost no CPU. The
+key and its meaning are unchanged; a figure for the rounds' CPU time would be a new member (a schema change).
+
 ### fingerprint (F12)
 
 ```text

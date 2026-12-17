@@ -136,7 +136,9 @@ struct WorkerResult {
 struct Observers {
   std::int64_t sample_interval_ns = 0;
   std::optional<std::int64_t> journal_flush_interval_ns;
-  std::optional<double> controller_overhead;  ///< Share of one CPU, 0 to 1.
+  std::optional<double>
+      controller_overhead;  ///< Wall time in sampling rounds over the run, 0 to 1: a bound above
+                            ///< the observer's CPU share, not that share.
 };
 
 /// The run's one-word answer, by derive_verdict().

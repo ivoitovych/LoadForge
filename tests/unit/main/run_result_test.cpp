@@ -363,9 +363,11 @@ TEST(SummaryTextTest, ItStatesTheVerdictTheObserverAndWhatEachDeathLeftBehind) {
   ASSERT_TRUE(result.has_value());
   const std::string text = summary_text(result.value(), report, run.timeline, run.summarizer, {});
   EXPECT_NE(text.find("verdict: incomplete\n"), std::string::npos) << text;
-  EXPECT_NE(text.find("telemetry: 5 round(s) every 1.000 s, 5 point(s) over 1 series; "
-                      "sampling took 0.004 s (0.1000 % of one CPU)\n"),
-            std::string::npos)
+  EXPECT_NE(
+      text.find(
+          "telemetry: 5 round(s) every 1.000 s, 5 point(s) over 1 series; "
+          "sampling took 0.004 s (0.1000 % of the run, wall time: no more than its CPU share)\n"),
+      std::string::npos)
       << text;
   EXPECT_NE(text.find("worker 1 reaped at 2.000 s into the telemetry; the timeline holds 3 "
                       "point(s) up to then\n"),

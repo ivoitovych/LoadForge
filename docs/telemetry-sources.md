@@ -143,7 +143,7 @@ The controller's sampler reads every source once per **round**, every
 the same clock. The sampler's own cost is reported in the run summary:
 
 ```
-telemetry: 4 round(s) every 1.000 s, 40 point(s) over 10 series; sampling took 0.001 s (0.0619 % of one CPU)
+telemetry: 4 round(s) every 1.000 s, 40 point(s) over 10 series; sampling took 0.001 s (0.0619 % of the run, wall time: no more than its CPU share)
 ```
 
 The timeline is sized before the run from the duration, the interval and the series
