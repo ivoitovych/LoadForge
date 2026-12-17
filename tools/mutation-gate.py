@@ -521,12 +521,19 @@ def merge_runs(runs: list[dict]) -> dict:
     }
 
 
+# What mull-runner prints when the executable holds no mutant of the configured
+# paths, and then writes no report at all (mull-runner 0.34.2 returns before
+# the reporters run).
+REPORT_NAMES = ("mutation.txt", "mutation.sarif")
+NO_MUTANTS_RE = re.compile(r"^(?:\[info\] )?No mutants found\b", re.M)
+
+
 def run_mull(
     binary: str,
     runner: str,
     report_dir: pathlib.Path,
     test_args: list[str],
-) -> tuple[str, str]:
+) -> tuple[str, str] | None:
     """Run Mull, asking for both renderings in one pass.
 
     --allow-surviving because survivors are this gate's business, not an exit
@@ -543,8 +550,19 @@ def run_mull(
     ever, with no timeout left to fire. Nothing the gate reads comes from that
     output. The test program's arguments follow "--", after which Mull takes
     nothing as its own option.
+
+    Returns None for an executable that holds no mutant of the configured paths:
+    one of a unit's several executables may link none of the unit's code (a
+    test program of a neighbouring module that happens to sit in the unit's
+    tests), and Mull says so and writes no report. That is the executable's
+    result and not the run's: main() refuses a unit whose executables all say
+    it, because then nothing was swept.
     """
     report_dir.mkdir(parents=True, exist_ok=True)
+    # A report left by an earlier run is not this run's: without this, a run that
+    # writes none (below) would be judged on the one that was there before it.
+    for name in REPORT_NAMES:
+        (report_dir / name).unlink(missing_ok=True)
     command = [
         runner,
         "--reporters",
@@ -576,6 +594,11 @@ def run_mull(
             f"{runner} exited {completed.returncode}. With --allow-surviving that is a "
             "genuine failure to run, not a surviving mutant."
         )
+    if NO_MUTANTS_RE.search(completed.stdout + completed.stderr) and not any(
+        (report_dir / name).exists() for name in REPORT_NAMES
+    ):
+        print(f"mutation gate: {binary} holds no mutant of this run's paths; no report to judge")
+        return None
     return _read_reports(report_dir)
 
 
@@ -652,7 +675,16 @@ def main() -> int:
                 directory = root / "build" / "mutation"
                 if len(args.binary) > 1:
                     directory = directory / f"{index}-{pathlib.Path(binary).name}"
-                report_texts.append(run_mull(binary, args.runner, directory, args.test_arg))
+                report = run_mull(binary, args.runner, directory, args.test_arg)
+                if report is not None:
+                    report_texts.append(report)
+            if not report_texts:
+                raise GateFailure(
+                    f"none of the {len(args.binary)} executable(s) held a mutant, so nothing "
+                    "was swept: the paths given to Mull match no code any of them links, "
+                    "and a gate that judged an empty run would be a green tick with nothing "
+                    "behind it."
+                )
         else:
             parser.error("give a test binary to mutate, or --report-dir to judge existing reports")
         for ide_text, sarif_text in report_texts:

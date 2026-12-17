@@ -225,6 +225,34 @@ expect "the test filter follows the program, after '--'"       0 0 \
 out="$(FAKE_EXIT=1 FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./subject \
        --runner "$run_dir/fake-runner" --allowlist "$FIX/allow-empty.txt" --root "$run_dir" 2>&1)"
 expect "a runner that fails FAILS the gate, report or not"     1 $? "genuine failure to run" "$out"
+# An executable that holds none of the unit's mutants: Mull says so and writes no
+# report. Judged by the others; a unit in which none holds one swept nothing.
+cat > "$run_dir/by-binary-runner" <<'EOF2'
+#!/bin/bash
+dir=""; subject=""
+while [ $# -gt 0 ]; do
+  [ "$1" = "--report-dir" ] && dir="$2"
+  case "$1" in ./*) subject="$1" ;; esac
+  shift
+done
+if [[ "$subject" == ./none* ]]; then
+  echo "[info] Warm up run (threads: 1)"
+  echo "[info] No mutants found. Mutation score: infinitely high"
+  exit 0
+fi
+cp "$FAKE_REPORTS/mutation.txt" "$FAKE_REPORTS/mutation.sarif" "$dir/"
+EOF2
+chmod +x "$run_dir/by-binary-runner"
+out="$(FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./subject ./none --runner "$run_dir/by-binary-runner" \
+       --allowlist "$FIX/allow-empty.txt" --root "$run_dir" --scope src/core 2>&1)"
+expect "an executable with no mutant is judged by the others"  0 $? "2 mutant(s), all in scope" "$out"
+expect "and the gate says which one held none"                 0 0 "./none holds no mutant" "$out"
+out="$(FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./none ./none2 --runner "$run_dir/by-binary-runner" \
+       --allowlist "$FIX/allow-empty.txt" --root "$run_dir" --scope src/core 2>&1)"
+expect "a unit in which no executable holds a mutant FAILS"    1 $? "nothing was swept" "$out"
+out="$(FAKE_REPORTS="$FIX/mull/clean" python3 "$GATE" ./none --runner "$run_dir/by-binary-runner" \
+       --allowlist "$FIX/allow-empty.txt" --root "$run_dir" --scope src/core 2>&1)"
+expect "and so does a single executable that holds none"       1 $? "nothing was swept" "$out"
 rm -rf "$run_dir"
 
 echo "mutation-shard.py"
