@@ -58,29 +58,28 @@ run; the part after `request_stop` is the same code. The machine is shared with 
 `/proc/loadavg` is given beside each pass (4 vCPUs, so a load of 14 is a queue of three to four runnable
 threads per CPU).
 
-| Workload | Pass 1, load 13.4 to 14.7: last worker exit after SIGINT | Pass 1: report printed | Pass 2, load 3.7 to 6.3: last exit | Pass 2: report printed |
+| Workload | Pass 1 (load 13.4 to 14.7): SIGINT to process exit | Pass 2 (load 3.7 to 6.3): first worker exit | Pass 2: last worker exit | Pass 2: \`run ended\` line |
 |---|---|---|---|---|
-| adaptive_mesh | 47 ms | 48 ms | 49 ms | 149 ms |
-| compression | 43 | 47 | 52 | 54 |
-| dense_linear | 38 | 38 | 34 | 135 |
-| fft | 66 | 67 | 47 | 147 |
-| graph | 43 | 44 | 70 | 171 |
-| monte_carlo | 42 | 142 | 21 | 21 |
-| particles | 40 | 40 | 52 | 52 |
-| raytrace | 51 | 51 | 45 | 45 |
-| sort | 76 | 77 | 47 | 48 |
-| sparse | 41 | 48 | 26 | 26 |
-| stencil | 35 | 35 | 34 | 34 |
-| mixed | 51 | 51 | 63 | 63 |
-| cycling | 14 | 15 | 11 | 11 |
+| adaptive_mesh | 53 ms | 11 ms | 49 ms | 149 ms |
+| compression | 54 ms | 25 ms | 52 ms | 54 ms |
+| dense_linear | 44 ms | 9 ms | 34 ms | 135 ms |
+| fft | 70 ms | 8 ms | 47 ms | 147 ms |
+| graph | 51 ms | 17 ms | 70 ms | 171 ms |
+| monte_carlo | 145 ms | 14 ms | 21 ms | 21 ms |
+| particles | 46 ms | 15 ms | 52 ms | 52 ms |
+| raytrace | 56 ms | 23 ms | 45 ms | 45 ms |
+| sort | 81 ms | 20 ms | 47 ms | 48 ms |
+| sparse | 51 ms | 21 ms | 26 ms | 26 ms |
+| stencil | 40 ms | 14 ms | 34 ms | 34 ms |
+| mixed | 59 ms | 1 ms | 63 ms | 63 ms |
+| cycling | 19 ms | 0 ms | 11 ms | 11 ms |
 
-"Last exit" is the console's own timestamp of the last `worker N ... exited` line against the line
-`SIGINT received: stop requested`; "report printed" is `run ended after`. Every run exited 130, every worker
-completed (`exited with code 0`), every verdict was `clean`. The wall time from `kill -INT` to the
-process's exit, pass 1, was 19 to 145 ms (sort 81, monte_carlo 145, the rest 40 to 70). The longest single
-figure in either pass is 171 ms. A unit in a Release build is therefore a few tens of milliseconds even with
+Pass 2 times are the console's own timestamps of the `worker N ... exited` lines and of `run ended` against the
+line `SIGINT received: stop requested`; pass 1 is the shell's clock from `kill -INT` to the process's exit. Every run exited 130, every worker
+completed (`exited with code 0`), every verdict was `clean`. The longest single figure in either pass is 171 ms (graph, `run ended`, which includes waiting for the next
+tick and sampling round). A unit in a Release build is therefore a few tens of milliseconds even with
 four workers sharing four CPUs with ten other runnable threads; the 10 s grace is about 60 times the longest
-stop measured, and about 200 times the longest unit-bound last exit (76 ms).
+stop measured, and about 140 times the longest last worker exit (70 ms).
 
 ### 2.3 Measured: the ladder when a worker does not answer
 
