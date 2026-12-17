@@ -355,7 +355,10 @@ explore::TrialError ControllerTrialRunner::cut_short(const controller::RunReport
     detail += "; ";
     detail += *cut_short_finding_;
   }
-  return refuse(TrialFault::kRun, std::move(detail));
+  TrialError error = refuse(TrialFault::kRun, std::move(detail));
+  // The signal is the whole reason only when the ceiling did not also end it.
+  error.cancelled = !report.temperature_stop.has_value();
+  return error;
 }
 
 core::Result<TrialOutcome, TrialError> ControllerTrialRunner::run(const Candidate& candidate) {
@@ -515,8 +518,10 @@ std::optional<TrialError> stop_asked(controller::StopSignals* stop) {
     return refuse(TrialFault::kRun, "settle: " + platform::describe(absorbed.error()));
   }
   if (const std::optional<int> signal = stop->first(); signal.has_value()) {
-    return refuse(TrialFault::kRun,
-                  "settle: stopped by " + std::string{controller::signal_name(*signal)});
+    TrialError stopped = refuse(
+        TrialFault::kRun, "settle: stopped by " + std::string{controller::signal_name(*signal)});
+    stopped.cancelled = true;
+    return stopped;
   }
   return std::nullopt;
 }

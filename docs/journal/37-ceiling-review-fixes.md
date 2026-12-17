@@ -55,8 +55,26 @@ The corrected-error verdict is not carried: it is derived from counters over the
 
 The reviewer's "consider enforcing the configured ceiling during isolation after otherwise normal runs" is a real gap. Worst case today: 16 findings x 3 rungs x 60 s a worker, one process at a time, with nothing reading a temperature. What would close it: keep the rig alive through the isolation; before each rung take a round and refuse the rung at or above the ceiling (outcome "not performed", the reading in the reason); give the re-runs an answer to Ctrl-C. Each is a piece of design and a test of its own, and none is a safety regression of this change. `docs/safety.md` says the re-runs are not under the ceiling.
 
+## The other four findings of the review of #114 (reaction plan of 05:10 UTC)
+
+### D6. Look at the signals' pipe after every wait
+
+`poll_and_drain` takes the stop signals after every wait of the tick, ready or not. `poll_readable` answers EINTR as "nothing ready", so the descriptor's own readiness is not the evidence that no signal came. The fake gained `interrupt_next_poll_of(n)` to say so in a test. **Trap:** the number of descriptors is how the test names the outer wait (the channels and the signals' pipe); the one-descriptor polls of `absorb` and of the per-worker look do not match it.
+
+### D7. The closing round of a signal is held against the ceiling inside the stop
+
+`stop_for_signal` calls `enforce_temperature` straight after its forced round, and skips its own mark and request when the ceiling asked already. The journal keeps the ceiling's phase over "stopped by SIGINT". A crossing there is 7, which outranks 130 and 143.
+
+### D8. A failed trial is the signal's only when the runner says so
+
+`TrialError::cancelled` (additive, false by default). The search keeps a trial's own failure when a signal is pending and says the signal was pending; only a trial the signal ended (`cancelled`) is the stop. Rejected: a new `TrialFault` (the enum is the contract; every consumer switches over it); keeping the rewrite and appending the old text (the exit code would still be the signal's for a fault that is not).
+
+### D9. The console names the reason of a stop and no exit code
+
+`the run was stopped by SIGINT`, with no `its exit code is N`: the code is decided after the summary is printed. The text in 34b above is the earlier wording. The structured reason is the next task (`docs/research/ended-by-and-the-verdict-of-a-stopped-run-...`), which also keeps this line's direction.
+
 ## Open
 
 - The three questions the reviewer answers (an emergency grace; a run-level termination reason; exclusions): recorded as input in the reaction plan, unchanged.
-- #114 findings 1 (a signal lost at the last live poll), 4, 5 and 6 and the review of #110: queued after this.
+- The review of #110: queued after this.
 - ARM64 and real hardware were not run.

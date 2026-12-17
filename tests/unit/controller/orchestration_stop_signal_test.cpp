@@ -173,7 +173,8 @@ TEST(OrchestrationStopSignalTest, SigintStopsEveryWorkerAsTheDeadlineDoesAndTheR
 
 // --- the signal that interrupts the last live wait (review of #114, finding 1) ----------
 
-TEST(OrchestrationStopSignalTest, ASignalThatInterruptsTheWaitOfTheTickTheLastWorkerLeavesIsNotLost) {
+TEST(OrchestrationStopSignalTest,
+     ASignalThatInterruptsTheWaitOfTheTickTheLastWorkerLeavesIsNotLost) {
   for (const int signal : {SIGINT, SIGTERM}) {
     Interrupted run;
     run.reporter.on_event = [&run, signal](const std::string& line) {
@@ -197,13 +198,18 @@ TEST(OrchestrationStopSignalTest, ASignalThatInterruptsTheWaitOfTheTickTheLastWo
 
 // --- the closing round of the stop is part of the stop (review of #114, finding 5) ----------
 
-TEST(OrchestrationStopSignalTest, ACrossingInTheRoundTheSignalClosesIsTheRunsEvenIfTheLastWorkerLeaves) {
+TEST(OrchestrationStopSignalTest,
+     ACrossingInTheRoundTheSignalClosesIsTheRunsEvenIfTheLastWorkerLeaves) {
   Interrupted run;
   mocks::MockTimeline timeline;
   telemetry::MetricStatus status;
-  status.metric = telemetry::Metric{"thermal.package", telemetry::Unit::kCelsius,
-                                    telemetry::Kind::kGauge, telemetry::Scope::kPackage,
-                                    0,                      std::nullopt,        "hwmon:mock"};
+  status.metric = telemetry::Metric{"thermal.package",
+                                    telemetry::Unit::kCelsius,
+                                    telemetry::Kind::kGauge,
+                                    telemetry::Scope::kPackage,
+                                    0,
+                                    std::nullopt,
+                                    "hwmon:mock"};
   std::vector<std::vector<telemetry::Reading>> rounds{{telemetry::Gauge{60.0}},
                                                       {telemetry::Gauge{95.0}}};
   std::vector<std::unique_ptr<telemetry::Source>> sources;

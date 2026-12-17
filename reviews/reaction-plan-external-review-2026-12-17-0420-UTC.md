@@ -5,7 +5,7 @@
 ## What these reviews are
 
 - [review-response-2026-12-17-0355-UTC.md](review-response-2026-12-17-0355-UTC.md): the review of #107, the temperature ceiling (three findings, each P1).
-- [review-response-2026-12-17-0405-UTC.md](review-response-2026-12-17-0405-UTC.md): the review of #114, the graceful stop on SIGINT and SIGTERM (three P1 and three P2). This plan answers its findings 2 and 3, which are the same two defects as #107 findings 2 and 3 for the second cause of a stopped run. Its findings 1, 4, 5 and 6 are queued and are not answered here yet.
+- [review-response-2026-12-17-0405-UTC.md](review-response-2026-12-17-0405-UTC.md): the review of #114, the graceful stop on SIGINT and SIGTERM (three P1 and three P2). This plan answers its findings 2 and 3, which are the same two defects as #107 findings 2 and 3 for the second cause of a stopped run. Its findings 1, 4, 5 and 6 are answered in [reaction-plan-external-review-2026-12-17-0510-UTC.md](reaction-plan-external-review-2026-12-17-0510-UTC.md).
 
 The reviewer says its findings are read from the source and not reproduced. Each was therefore treated as a claim: reproduced on the unchanged code with a test that fails, or disproved, before any fix. The failing tests were committed first (the commit "Failing tests for the three findings of the review of the temperature ceiling"); their output is quoted below.
 
@@ -100,7 +100,7 @@ Tests added: `TrialRunnerCeiling.AWrongResultFoundBeforeTheCeilingEndedTheTrialI
 
 ## What is not done
 
-- #114 findings 1, 4, 5 and 6 and the #110 review: queued, not reproduced yet.
+- #114 findings 1, 4, 5 and 6: see the plan of 05:10 UTC. The #110 review: queued.
 - The ceiling during the isolation after a run that ended in the ordinary way (above).
 - A signal arriving during setup, the re-runs or the result writing keeps its default action (34b D2).
 - Nothing here was run on ARM64 or on real hardware.

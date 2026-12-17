@@ -3,7 +3,7 @@
 - **Received:** 2026-12-17 04:05 UTC, on the pull request, state COMMENTED.
 - **Reviewed:** commit `aa09b63435d5a25fed6dc92a58a25687b9591690` (already merged).
 - **Method, as the reviewer states it:** static reading of the source; no tests were executed by the reviewer.
-- **Reaction:** [reaction-plan-external-review-2026-12-17-0420-UTC.md](reaction-plan-external-review-2026-12-17-0420-UTC.md). The text below is the review as received, unaltered.
+- **Reaction:** [reaction-plan-external-review-2026-12-17-0510-UTC.md](reaction-plan-external-review-2026-12-17-0510-UTC.md) (findings 1, 4, 5, 6) and [reaction-plan-external-review-2026-12-17-0420-UTC.md](reaction-plan-external-review-2026-12-17-0420-UTC.md) (findings 2, 3). The text below is the review as received, unaltered.
 
 ## Independent retrospective code review
 

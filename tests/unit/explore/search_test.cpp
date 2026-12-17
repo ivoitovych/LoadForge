@@ -962,7 +962,7 @@ TEST(Run, ATrialThatFailsAfterTheSignalAskedIsTheSignalsNotAFault) {
   lab.runner.fault = [&signalled](const Candidate& c, std::size_t) -> std::optional<TrialError> {
     if (c.id == "a") {
       signalled = true;  // The signal arrives during the trial, and the trial fails of it.
-      return TrialError{TrialFault::kRun, "the trial was stopped by SIGINT"};
+      return TrialError{TrialFault::kRun, "the trial was stopped by SIGINT", true};
     }
     return std::nullopt;
   };

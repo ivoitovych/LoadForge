@@ -994,7 +994,12 @@ core::Result<core::Ok, ControllerError> Run::poll_and_drain(int timeout_ms) {
       }
     }
   }
-  if (signals != nullptr && wakes(ready.value().back())) {
+  // Looked at after every wait, ready or not: a wait that a signal interrupted
+  // answers "nothing ready" (RealSyscalls::poll_readable), and a byte the handler
+  // wrote just after the wait ended is not in its answer either. This is the last
+  // look before the reap that can end the run, so a signal that came while the
+  // workers were still being supervised is the run's.
+  if (signals != nullptr) {
     return take_stop_signals();
   }
   return core::Ok{};
@@ -1019,18 +1024,29 @@ core::Result<core::Ok, ControllerError> Run::take_stop_signals() {
 core::Result<core::Ok, ControllerError> Run::stop_for_signal(int signal) {
   const std::int64_t now_ns = clock_running_ns_;
   stop_signal_ = signal;
+  const std::int64_t elapsed_ns = now_ns - started_.running_ns;
   if (!stop_requested_) {
     // As the deadline does it: the round that closes the phase the stop ends,
-    // the mark that opens the next, the request.
+    // the mark that opens the next, the request. The closing round is the last
+    // look at the machine while it was loaded, so it is held against the ceiling
+    // here, as part of the stop: no later tick need come to find a crossing in
+    // it (a crossing asks for the stop itself, and the request below is skipped).
     take_round(now_ns, true);
-    mark_phase("stop", now_ns);
-    if (auto requested = request_stop(now_ns); !requested.has_value()) {
-      return requested;
+    if (auto held = enforce_temperature(elapsed_ns, now_ns); !held.has_value()) {
+      return held;
+    }
+    if (!stop_requested_) {
+      mark_phase("stop", now_ns);
+      if (auto requested = request_stop(now_ns); !requested.has_value()) {
+        return requested;
+      }
     }
   }
-  const std::int64_t elapsed_ns = now_ns - started_.running_ns;
   reporter_->event(elapsed_ns, std::string{signal_name(signal)} + " received: stop requested");
-  phase_ = mixed::bounded("stopped by " + std::string{signal_name(signal)});
+  if (!temperature_stop_.has_value()) {
+    // The ceiling's own phase stays when it ended the run first: it outranks.
+    phase_ = mixed::bounded("stopped by " + std::string{signal_name(signal)});
+  }
   write_journal(elapsed_ns, true);
   return core::Ok{};
 }

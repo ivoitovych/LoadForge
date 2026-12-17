@@ -1005,6 +1005,8 @@ TEST(TrialRunnerCeiling, ATrialTheCeilingEndsWithNothingWrongLeavesNoFinding) {
   ASSERT_FALSE(outcome.has_value());
   EXPECT_FALSE(runner->cut_short_finding().has_value());
   EXPECT_FALSE(contains(outcome.error().detail, "wrong result"));
+  EXPECT_FALSE(outcome.error().cancelled)
+      << "the ceiling is a fault of its own, not a cancellation";
 }
 
 // --- a signal asks for the end -------------------------------------------------------------------
@@ -1037,6 +1039,7 @@ TEST(TrialRunnerSignal, ASignalDuringATrialEndsItWithNoScoreAndNamesTheSignal) {
     EXPECT_EQ(outcome.error().fault, TrialFault::kRun);
     EXPECT_EQ(outcome.error().detail, std::string{"the trial was stopped by "} +
                                           std::string{controller::signal_name(signal)});
+    EXPECT_TRUE(outcome.error().cancelled) << "the signal is the whole reason";
     EXPECT_EQ(each.stop.first(), std::optional<int>{signal});
   }
 }
@@ -1102,6 +1105,7 @@ TEST(TrialRunnerSignal, ASignalDuringTheSettlingEndsItAtOnceBeforeAnyWorkerStart
   ASSERT_FALSE(outcome.has_value());
   EXPECT_EQ(outcome.error().fault, TrialFault::kRun);
   EXPECT_EQ(outcome.error().detail, "settle: stopped by SIGINT");
+  EXPECT_TRUE(outcome.error().cancelled);
   EXPECT_EQ(each.machine.syscalls.fork_count(), 0) << "no worker was started for it";
 }
 

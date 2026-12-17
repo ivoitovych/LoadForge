@@ -241,7 +241,7 @@ $ kill -INT $!         # after 4 s
 run ended after 4.050 s: 2 of 2 worker(s) completed
   stopped by SIGINT
 verdict: clean
-the run was stopped by SIGINT: its exit code is 130
+the run was stopped by SIGINT
 result written: out/run.json
 $ loadforge journal j
 journal j: ended cleanly; 3 entries
@@ -255,9 +255,18 @@ code: a fault found before the stop (5) and the temperature ceiling (7) outrank 
 result file that could not be written (4), which the signal does not tell; it outranks a worker
 that did not complete (3) and a check not made (6), which the stop causes. As for the ceiling, the
 `verdict:` line is the checks' alone (a stopped run can be `clean`), and the line under it, the exit
-code and every worker's `termination` in the result files say the run was cut short.
+code and every worker's `termination` in the result files say the run was cut short. The line
+under the verdict gives the reason and not a code, because the code is settled after it is
+printed (a finding, the ceiling or a result that cannot be written outranks the signal's);
+`echo $?` has the code.
+
+A signal is looked for after every wait of the controller, so one that arrives while the workers
+are still being supervised is the run's even if it interrupted that wait in the tick the last
+worker left in. A signal that arrives in the tick in which the ceiling is crossed is stopped as
+both: the round that closes the load is held against the ceiling at once, and the exit code is 7.
 `explore` stops the trial under way the same way, starts no other, and reports what it measured
-before it, with no worst case; its exit code is the same 130 or 143 (below a finding, 5, and above
+before it, with no worst case; a trial that fails of something else while a signal is pending is
+that failure (exit 3) and the search says the signal was pending too; its exit code is the same 130 or 143 (below a finding, 5, and above
 a trial that did not finish, 6).
 
 What is not caught: a signal before the workers are about to start (while the machine is being
