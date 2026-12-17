@@ -2,8 +2,13 @@
 #include "main/telemetry_rig.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
+#include "platform/clock.hpp"
 #include "telemetry/sources/counters/counters.hpp"
 #include "telemetry/sources/edac/edac.hpp"
 #include "telemetry/sources/fan/fan.hpp"
@@ -20,6 +25,36 @@ namespace {
 constexpr std::uint64_t kMarginRounds = 8;
 constexpr std::size_t kMachineSeries = 64;
 constexpr std::size_t kSeriesPerCpu = 8;
+
+/// A source that times its own sample(), into a slot of the rig's costs. The
+/// sampler stays free of a clock (telemetry/sampler.hpp): what a read costs is
+/// the rig's to know, and the sources cannot tell they are watched.
+class TimedSource final : public telemetry::Source {
+ public:
+  TimedSource(std::unique_ptr<telemetry::Source> inner, SourceCost& slot,
+              const NanosecondClock& clock)
+      : inner_(std::move(inner)), slot_(&slot), clock_(&clock) {}
+
+  [[nodiscard]] std::string_view name() const noexcept override { return inner_->name(); }
+  [[nodiscard]] std::vector<telemetry::MetricStatus> probe() override { return inner_->probe(); }
+  void sample(std::vector<telemetry::Reading>& out) override {
+    const std::optional<std::int64_t> begun = (*clock_)();
+    inner_->sample(out);
+    const std::optional<std::int64_t> ended = (*clock_)();
+    if (!begun.has_value() || !ended.has_value()) {
+      return;
+    }
+    const std::int64_t took = std::max<std::int64_t>(0, *ended - *begun);
+    ++slot_->reads;
+    slot_->total_ns += took;
+    slot_->max_ns = std::max(slot_->max_ns, took);
+  }
+
+ private:
+  std::unique_ptr<telemetry::Source> inner_;
+  SourceCost* slot_;
+  const NanosecondClock* clock_;
+};
 }  // namespace
 
 MachineRoots roots_under(const std::string& directory) {
@@ -63,7 +98,16 @@ std::size_t timeline_capacity(const RunShape& shape) noexcept {
 }
 
 core::Result<core::Ok, telemetry::TimelineError> Rig::start(
-    std::vector<std::unique_ptr<telemetry::Source>> sources) {
+    std::vector<std::unique_ptr<telemetry::Source>> sources, NanosecondClock clock) {
+  if (clock) {
+    clock_ = std::move(clock);
+    // Sized once, here: the timed sources hold references into it.
+    costs_.resize(sources.size());
+    for (std::size_t at = 0; at < sources.size(); ++at) {
+      costs_[at].source = std::string{sources[at]->name()};
+      sources[at] = std::make_unique<TimedSource>(std::move(sources[at]), costs_[at], clock_);
+    }
+  }
   sampler_ = telemetry::make_sampler(std::move(sources), timeline_);
   auto report = sampler_->probe();
   if (!report.has_value()) {
@@ -109,7 +153,17 @@ core::Result<std::unique_ptr<Rig>, telemetry::TimelineError> make_rig(
     platform::Syscalls& syscalls, platform::FileSystem& filesystem, const MachineRoots& roots,
     std::size_t capacity, SourceFactory sources_for) {
   auto rig = std::make_unique<Rig>(capacity);
-  if (auto started = rig->start(sources_for(syscalls, filesystem, roots)); !started.has_value()) {
+  // The clock the controller keeps its rounds on, read through the same seam.
+  NanosecondClock clock = [&syscalls]() -> std::optional<std::int64_t> {
+    platform::Clock monotonic(syscalls);
+    const auto now = monotonic.now();
+    if (!now.has_value()) {
+      return std::nullopt;
+    }
+    return now.value().running_ns;
+  };
+  if (auto started = rig->start(sources_for(syscalls, filesystem, roots), std::move(clock));
+      !started.has_value()) {
     return started.error();
   }
   return rig;
