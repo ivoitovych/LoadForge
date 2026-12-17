@@ -69,5 +69,5 @@ That the mixed workload's fault-injection program holds none of the unit's mutan
 ## Not done
 
 - No GitHub Actions run of the new workflow. The first scheduled run is the test of slice counts and of the judge's artifact handling (`download-artifact` with a `pattern`, one directory per artifact).
-- The unit tests of the larger units (graph, sparse, stencil, raytrace workloads) were not run under Mull here, only the fft, mixed and controller ones.
+- Under Mull here, on a machine with a load average of 15 to 19 (another worker's builds), only: the mixed unit's determinism, fault-injection and oracle programs, the fft fault-injection program (plain, fail-fast, and two slices), and the integration test. The mixed property and unit programs, and a `controller` unit sweep with the renamed tests, did not finish before the 30-minute limit of the shell. The graph, sparse, stencil and raytrace workloads were not run.
 - Survivors: none were killed or allowlisted here (another worker's).
