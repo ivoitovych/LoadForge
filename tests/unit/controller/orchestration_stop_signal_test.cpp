@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@
 #include "controller/stop_signals.hpp"
 #include "support/fake_syscalls.hpp"
 #include "unit/controller/journal_model.hpp"
+#include "unit/controller/telemetry_mocks.hpp"
 
 namespace loadforge::controller {
 namespace {
@@ -167,6 +169,66 @@ TEST(OrchestrationStopSignalTest, SigintStopsEveryWorkerAsTheDeadlineDoesAndTheR
   EXPECT_FALSE(run.reporter.told("sent signal")) << "the grace was kept";
   run.stop.release();
   EXPECT_TRUE(run.syscalls.all_descriptors_closed());
+}
+
+// --- the signal that interrupts the last live wait (review of #114, finding 1) ----------
+
+TEST(OrchestrationStopSignalTest, ASignalThatInterruptsTheWaitOfTheTickTheLastWorkerLeavesIsNotLost) {
+  for (const int signal : {SIGINT, SIGTERM}) {
+    Interrupted run;
+    run.reporter.on_event = [&run, signal](const std::string& line) {
+      if (starts_with(line, "spawned")) {
+        // The handler wrote its byte; the wait it interrupted answers "nothing ready";
+        // and the workers are gone in the same tick.
+        EXPECT_TRUE(run.syscalls.raise_diverted(signal));
+        run.syscalls.interrupt_next_poll_of(3);
+        run.reporter.leave();
+      }
+    };
+
+    auto result = run.go();
+
+    ASSERT_TRUE(result.has_value()) << describe(result.error());
+    EXPECT_EQ(result.value().stop_signal, std::optional<int>{signal})
+        << "the signal came while the workers were being supervised";
+    EXPECT_TRUE(run.reporter.told(std::string{signal_name(signal)} + " received: stop requested"));
+  }
+}
+
+// --- the closing round of the stop is part of the stop (review of #114, finding 5) ----------
+
+TEST(OrchestrationStopSignalTest, ACrossingInTheRoundTheSignalClosesIsTheRunsEvenIfTheLastWorkerLeaves) {
+  Interrupted run;
+  mocks::MockTimeline timeline;
+  telemetry::MetricStatus status;
+  status.metric = telemetry::Metric{"thermal.package", telemetry::Unit::kCelsius,
+                                    telemetry::Kind::kGauge, telemetry::Scope::kPackage,
+                                    0,                      std::nullopt,        "hwmon:mock"};
+  std::vector<std::vector<telemetry::Reading>> rounds{{telemetry::Gauge{60.0}},
+                                                      {telemetry::Gauge{95.0}}};
+  std::vector<std::unique_ptr<telemetry::Source>> sources;
+  sources.push_back(std::make_unique<mocks::MockSource>(
+      "thermal", std::vector<telemetry::MetricStatus>{status}, std::move(rounds)));
+  mocks::MockSampler sampler(std::move(sources), timeline);
+  ASSERT_TRUE(sampler.probe().has_value());
+  run.options.sampler = &sampler;
+  run.options.timeline = &timeline;
+  run.options.view = &timeline;
+  run.options.sample_interval_ns = 10'000 * kMs;  // no round of its own before the signal's
+  run.options.temperature_cadence_ns = 10'000 * kMs;
+  run.config.limits.max_temperature_c = 85;
+  // The signal comes with the first tick, and the workers are gone in that same tick.
+  run.signal_after_spawn(SIGINT);
+
+  auto result = run.go();
+
+  ASSERT_TRUE(result.has_value()) << describe(result.error());
+  EXPECT_EQ(result.value().stop_signal, std::optional<int>{SIGINT});
+  ASSERT_TRUE(result.value().temperature_stop.has_value())
+      << "the round that closed the load phase read 95 C: 7 outranks 130";
+  EXPECT_EQ(result.value().temperature_stop->celsius, 95.0);
+  EXPECT_EQ(run.reporter.count("stop requested"), 2U) << "one for each cause, one request";
+  EXPECT_EQ(result.value().workers[0].commands.sent, 1U) << "asked once";
 }
 
 TEST(OrchestrationStopSignalTest, SigtermStopsTheRunToo) {
