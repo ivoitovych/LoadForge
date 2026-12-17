@@ -64,9 +64,10 @@
 // not split. A hotspot with a coordinate outside [0, kLattice) is in no cell.
 // A coarse cell has between 1 and kMaxLeavesPerCell = 4^5 = 1024 leaves (all
 // cells down to level 9); a generated unit has about 3700 leaves in all,
-// at most about 50 in a cell (measured), and the work of one unit is bounded
-// whatever its input: at most 9 cells split per hotspot, so at most 6913
-// leaves in all.
+// at most 88 in a cell (measured over 1000 generated units), and the work of
+// one unit is bounded whatever its input: at most kMaxLevel - kBaseLevel = 5
+// cells (levels 4 to 8) split per hotspot, each adding 3 leaves, so at most
+// 256 + 3 * 5 * 256 = 4096 leaves in all.
 // The LEAF ORDER of a coarse cell is depth first, the children of a split cell
 // in the order q = 0, 1, 2, 3.
 //
