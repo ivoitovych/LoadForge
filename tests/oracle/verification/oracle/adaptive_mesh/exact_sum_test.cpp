@@ -12,7 +12,7 @@
 //     built from each, and the residual is below tau;
 //   * the mesh known by hand: one hotspot makes 16 leaves in its coarse cell
 //     and none anywhere else; the spec's figures for a generated unit
-//     (about 3700 leaves, at most about 50 in a cell).
+//     (about 3700 leaves, at most 88 in a cell).
 
 #include <gtest/gtest.h>
 

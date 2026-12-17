@@ -58,6 +58,7 @@ jobs:
         # below.
         run: |
           sudo apt-get install -y -qq shellcheck
+          ./tools/check-linter-versions.sh shellcheck
           shellcheck --severity=warning tools/check-coverage-complete.sh tools/coverage.sh \
                      tests/tools/test_coverage_completeness.sh
       - name: Coverage gate

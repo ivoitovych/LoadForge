@@ -39,7 +39,7 @@ TEST(ParticlesSpecDefinition, CoordinatesAreExactMultiplesOfTwoToMinus49InTheHal
   EXPECT_EQ(position_value(0x7FFU), 0.0) << "the low 11 bits are discarded";
 }
 
-TEST(ParticlesSpecDefinition, CellsPerCutoffAreOneTwoAndFourAndTheDefaultIsOne) {
+TEST(ParticlesSpecDefinition, CellsPerCutoffAreOneTwoAndFourAndTheDefaultIsTwo) {
   for (const std::uint32_t cells : {1U, 2U, 4U}) {
     EXPECT_TRUE(particles::is_cells_per_cutoff(cells)) << cells;
   }
