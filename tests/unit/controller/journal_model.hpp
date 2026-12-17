@@ -112,6 +112,9 @@ class ModelJournal {
           entry.workload.size() > journal::kMaxLabelBytes) {
         return journal::JournalError{journal::JournalFault::kTooLarge, "a label"};
       }
+      if (entry.elapsed_ns < 0) {
+        return journal::JournalError{journal::JournalFault::kInvalid, "elapsed_ns"};
+      }
       return storage_->append(record('E', pack(entry)));
     }
     core::Result<core::Ok, journal::JournalError> sync() override {

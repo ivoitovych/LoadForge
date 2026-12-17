@@ -18,6 +18,8 @@ constexpr std::uint64_t kReservedBits = ~((std::uint64_t{1} << kOptionalFields) 
 // phase's size byte follows the first ten.
 constexpr std::uint64_t kEntryFixedBytes = 1 + 8 + 1 + 1 + 1 + 8 * kOptionalFields + 4 + 4;
 constexpr std::size_t kPhaseSizeAt = 10;
+constexpr std::size_t kElapsedSignAt = 8;  // The top byte of the little-endian time.
+constexpr std::size_t kPresenceAt = 9;
 
 template <unsigned Bytes>
 void put(std::vector<std::byte>& out, std::uint64_t value) {
@@ -84,6 +86,21 @@ class Cursor {
   bool failed_ = false;
 };
 
+/// Whether the optionals' bytes already in `seen`, which start at `from`, are
+/// zero where the presence bits say the field is absent -- the same rule
+/// decode_entry applies to a whole record.
+bool absent_optionals_are_zero(std::span<const std::byte> seen, std::size_t from) {
+  const auto present = std::to_integer<std::uint64_t>(seen[kPresenceAt]);
+  for (std::size_t at = from; at < seen.size() && at < from + std::size_t{8} * kOptionalFields;
+       ++at) {
+    const std::size_t field = (at - from) / 8;
+    if (((present >> field) & 1U) == 0 && seen[at] != std::byte{0}) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Whether the payload bytes seen so far, fewer than the length claims, could
 /// be the start of a record the writer writes with that length. A write cut
 /// short leaves exactly such bytes, and a length bit flipped in a record that
@@ -95,6 +112,13 @@ bool could_be_cut_short(std::span<const std::byte> seen, std::uint64_t length) {
   }
   if (seen[0] != kEntry) {
     return false;  // The terminator is one byte, which is not more than is seen.
+  }
+  if (seen.size() > kElapsedSignAt && (seen[kElapsedSignAt] & std::byte{0x80}) != std::byte{0}) {
+    return false;  // The time is not negative.
+  }
+  if (seen.size() > kPresenceAt &&
+      (std::to_integer<std::uint64_t>(seen[kPresenceAt]) & kReservedBits) != 0) {
+    return false;  // The reserved bits are clear.
   }
   std::uint64_t least = kEntryFixedBytes;
   std::uint64_t most = kEntryFixedBytes + 2 * kMaxLabelBytes;
@@ -112,6 +136,9 @@ bool could_be_cut_short(std::span<const std::byte> seen, std::uint64_t length) {
       }
       least += workload;
       most = least;
+      if (!absent_optionals_are_zero(seen, kPhaseSizeAt + 2 + phase + workload)) {
+        return false;
+      }
     }
   }
   return length >= least && length <= most;

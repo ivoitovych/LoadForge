@@ -17,6 +17,11 @@ class FormatWriter final : public Writer {
     if (entry.phase.size() > kMaxLabelBytes || entry.workload.size() > kMaxLabelBytes) {
       return JournalError{JournalFault::kTooLarge, "a label is longer than kMaxLabelBytes"};
     }
+    if (entry.elapsed_ns < 0) {
+      // The reader refuses a negative time, so an entry written with one
+      // would make the journal replay as corrupt: nothing is written.
+      return JournalError{JournalFault::kInvalid, "elapsed_ns is negative"};
+    }
     return storage_->append(format::frame(format::encode_entry(entry)));
   }
 
