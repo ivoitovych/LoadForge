@@ -20,8 +20,11 @@ class Sum {
  public:
   void add(double value) noexcept {
     const double total = sum_ + value;
-    compensation_ +=
-        std::abs(sum_) >= std::abs(value) ? (sum_ - total) + value : (value - total) + sum_;
+    // The larger operand's low bits are the ones the sum drops; recover them
+    // from the smaller. When the two are of equal size both orders give 0.
+    const auto [small, large] =
+        std::ranges::minmax(sum_, value, {}, [](double operand) { return std::abs(operand); });
+    compensation_ += (large - total) + small;
     sum_ = total;
   }
   [[nodiscard]] double value() const noexcept { return sum_ + compensation_; }

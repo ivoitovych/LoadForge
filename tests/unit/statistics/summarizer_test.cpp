@@ -108,6 +108,18 @@ TEST(Summarizer, TheSmallerOperandIsCompensatedToo) {
   EXPECT_EQ(gauge_of(signature).mean, 0.5);
 }
 
+TEST(Summarizer, TheSlopeIsOfTheDeviationsFromTheMeanSoALargeMeanDoesNotMoveIt) {
+  // Times that are not exact in binary, on values around 1e15 that rise by
+  // 1000 per second: the mean is subtracted from each value, and the slope is 1000.
+  Series view;
+  view.add(temperature(), {Point{1, Gauge{1e15}}, Point{100000001, Gauge{1e15 + 100}},
+                           Point{300000001, Gauge{1e15 + 300}}, Point{700000001, Gauge{1e15 + 700}},
+                           Point{1100000001, Gauge{1e15 + 1100}}});
+  const auto signature = must_summarize(view, {0, 2 * kSecond});
+  ASSERT_TRUE(gauge_of(signature).slope_per_second.has_value());
+  EXPECT_NEAR(*gauge_of(signature).slope_per_second, 1000.0, 1e-9);
+}
+
 TEST(Summarizer, ReadingsAtOneInstantHaveNoSlope) {
   // A view that breaks the timeline's ordering rule: no variance of time, no slope.
   Series view;

@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 
 #include "workloads/particles/kernel.hpp"
 
@@ -76,7 +77,9 @@ void lane_cell_kernel(const CellJob& job) noexcept {
     Real az = zero;
     for (std::size_t r = 0; r < job.run_count; ++r) {
       const std::uint32_t end = job.runs[r].end;
-      for (std::uint32_t j = job.runs[r].begin; j < end; j += kLanes) {
+      const std::uint32_t blocks = (end - job.runs[r].begin + kLanes - 1) / kLanes;
+      for (const std::uint32_t block : std::views::iota(std::uint32_t{0}, blocks)) {
+        const std::uint32_t j = job.runs[r].begin + block * kLanes;
         Real xj;
         Real yj;
         Real zj;
@@ -91,9 +94,7 @@ void lane_cell_kernel(const CellJob& job) noexcept {
         // A term is zero when t <= 0 and active otherwise, a NaN t included.
         Mask keep = ~(t <= zero);
         const std::uint32_t remaining = end - j;
-        if (remaining < kLanes) {
-          keep &= Lanes::kIndex < (Mask{} + static_cast<std::int64_t>(remaining));
-        }
+        keep &= Lanes::kIndex < (Mask{} + static_cast<std::int64_t>(remaining));
         const Real w = t * t;
         const Real tx = w * dx;
         const Real ty = w * dy;

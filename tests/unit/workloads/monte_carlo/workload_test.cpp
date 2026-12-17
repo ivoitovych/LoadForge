@@ -65,6 +65,20 @@ TEST(MonteCarloDescriptor, SaysWhatTheSpecificationSays) {
   EXPECT_TRUE(descriptor.paths.contains(native_path()));
 }
 
+TEST(MonteCarloGenerate, WritesTheUnitsInputAndNothingBeyondIt) {
+  const auto workload = make(1, 0, simd::IsaPath::kScalar, 5000);
+  ASSERT_NE(workload, nullptr);
+  const std::size_t size = workload->plan().input_bytes;
+  std::vector<std::byte> buffer(size + 16, std::byte{0x5A});
+  workload->generate(3, std::span<std::byte>(buffer).first(size));
+  EXPECT_EQ(
+      std::vector<std::byte>(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size)),
+      generate_unit(*workload, 3));
+  for (std::size_t at = size; at < buffer.size(); ++at) {
+    EXPECT_EQ(buffer[at], std::byte{0x5A}) << "byte " << at - size << " past the input";
+  }
+}
+
 TEST(MonteCarloPlan, CountsOneUnitsBytesAndSamples) {
   const auto workload = make(1, 0, simd::IsaPath::kScalar, 5000);
   ASSERT_NE(workload, nullptr);

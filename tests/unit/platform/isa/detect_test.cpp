@@ -85,6 +85,14 @@ TEST(DetectX86Test, ACpuWithoutLeafSevenIsNeverAskedForIt) {
   }
 }
 
+TEST(DetectX86Test, ACpuWhoseHighestLeafIsSevenIsAskedForItAndHasItsPaths) {
+  FakeSource source(fakes::Machine::kFullX86);
+  source.highest_leaf = 7;
+  EXPECT_EQ(detect_paths(source, Architecture::kX86_64),
+            (IsaSet{IsaPath::kScalar, IsaPath::kAvx2, IsaPath::kAvx512}));
+  EXPECT_EQ(source.faults, 0);
+}
+
 TEST(DetectX86Test, ACpuThatReportsNothingIsScalarOnly) {
   const FakeSource source;
   EXPECT_EQ(detect_paths(source, Architecture::kX86_64), IsaSet{IsaPath::kScalar});
