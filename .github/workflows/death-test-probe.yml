@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Temporary. Runs on pushes to the probe branch only: the fixed death test, and
+# the summary line that names a slow source, on whatever hosts the jobs get.
+name: death-test-probe
+on:
+  push: { branches: [chore/telemetry-round-cost-probe] }
+
+jobs:
+  probe:
+    name: death test ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Where it runs
+        shell: bash {0}
+        run: |
+          grep -m3 -E 'Cloud|Region' "$RUNNER_TEMP/../../_diag/Runner_"*.log 2>/dev/null | head -n 3
+          cat /sys/class/dmi/id/product_name; ls -l /sys/class/hwmon
+      - name: Install toolchain
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build g++-13
+      - name: Build
+        env: { CC: gcc-13, CXX: g++-13 }
+        run: |
+          cmake --preset debug
+          cmake --build --preset debug --target loadforge_supervision_tests loadforge
+      - name: The death test, five times
+        run: |
+          build/debug/tests/supervision/loadforge_supervision_tests \
+            --gtest_filter='TelemetrySupervisionTest.AWorkerKilledMidRun*' --gtest_repeat=5
+      - name: The probe, for the per-source costs on this host
+        run: |
+          build/debug/tests/supervision/loadforge_supervision_tests --gtest_filter='RoundCostProbe.*' 2>&1 | tee probe.out
+          python3 -I .github/probe/summarize.py probe.out
